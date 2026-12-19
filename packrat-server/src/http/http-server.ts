@@ -163,7 +163,7 @@ export class HttpServer {
         const runtime: ModuleServices = this.moduleRuntime();
         const moduleRoutes: ModuleRoutes[] = this.modules.map((module) => module.createModuleRoutes(runtime));
 
-        app.set("trust proxy", 1);
+        app.set("trust proxy", this.packRatServer.serverConfig.core.trustProxy);
         // a repository path parses its own bodies, with the limits of its protocol, such as npm's large publish documents.
         app.use(express.json({
             limit: "2mb",

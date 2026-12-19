@@ -19,8 +19,20 @@ describe("root transaction HTTP API", () => {
         await request(testServer.app).post("/transactions/invalid/npm/main/demo").auth("token", uploadKey).expect(404);
         await request(testServer.app).post("/nuget/upload").auth("token", uploadKey).expect(404);
     });
-    it("publishes generic files only after an explicit commit, and no NuGet package with them", async () => {
+    it("ignores X-Forwarded-* headers by default when PACKRAT_TRUST_PROXY is disabled", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const started: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .auth("token", uploadKey)
+            .set("Host", "internal.test:3000")
+            .set("X-Forwarded-Host", "spoofed.example.test")
+            .set("X-Forwarded-Proto", "https")
+            .expect(201);
+        expect(started.body.uploadUrl).toBe(`http://internal.test:3000/transactions/${started.body.id}`);
+    });
+    it("publishes generic files only after an explicit commit, and no NuGet package with them", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase, {trustProxy: 1});
         const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
         const buildInfo: string = JSON.stringify({
             schema: "packrat.v1.buildinfo",

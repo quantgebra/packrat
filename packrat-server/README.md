@@ -29,6 +29,7 @@ packrat-server auth help
 | --- | --- | --- |
 | `PORT` | `3000` | TCP port to listen on. |
 | `HOST` | *(all interfaces)* | Optional bind address (for example `127.0.0.1` or `0.0.0.0`). |
+| `PACKRAT_TRUST_PROXY` | `false` | Reverse-proxy trust for `X-Forwarded-*` client IP, host, and scheme resolution (`1` behind one Nginx/Caddy/Traefik hop, `loopback`, or subnet CIDR). |
 | `PACKRAT_DATA_ROOT` | `./packrat-server` *(or package dir)* | Directory for `blobs/`, `oci/`, and default `packrat.db`. |
 | `DATABASE_URL` | *(unset — uses SQLite)* | Optional `postgres://` or `postgresql://` connection URL. |
 | `PACKRAT_ALLOW_INSECURE_HTTP` | `false` | Omit the `Secure` attribute on `packrat_session` cookies (`true`/`1`) for local plain-HTTP development. |

@@ -35,6 +35,7 @@ afterAll(async () => {await testDatabase.close();});
 const MANAGED_ENVIRONMENT_VARIABLE_NAMES: string[] = [
     "PORT",
     "HOST",
+    "PACKRAT_TRUST_PROXY",
     "DATABASE_URL",
     "PACKRAT_DATA_ROOT",
     "STATIC_CACHE",
@@ -139,6 +140,7 @@ describe("server configuration", () => {
     it("reads port, host, database, data root, and cache settings from the environment without enabling test login", () => {
         process.env.PORT = "4321";
         process.env.HOST = "127.0.0.1";
+        process.env.PACKRAT_TRUST_PROXY = "1";
         process.env.DATABASE_URL = "postgres://packrat:packrat@127.0.0.1:5432/packrat";
         process.env.PACKRAT_DATA_ROOT = path.join(root, "data");
         process.env.STATIC_CACHE = "0";
@@ -156,6 +158,7 @@ describe("server configuration", () => {
 
         expect(serverConfig.core.port).toBe(4321);
         expect(serverConfig.core.host).toBe("127.0.0.1");
+        expect(serverConfig.core.trustProxy).toBe(1);
         expect(serverConfig.core.databaseUrl).toBe("postgres://packrat:packrat@127.0.0.1:5432/packrat");
         expect(serverConfig.core.dataRoot).toBe(path.join(root, "data"));
         expect(serverConfig.core.isStaticCacheEnabled).toBe(false);
@@ -181,8 +184,29 @@ describe("server configuration", () => {
         expect(serverConfig.core.port).toBe(3000);
         expect(serverConfig.core.isStaticCacheEnabled).toBe(true);
         expect(serverConfig.core.host).toBeNull();
+        expect(serverConfig.core.trustProxy).toBe(false);
         expect(serverConfig.core.isTestLoginEnabled).toBe(false);
         expect(serverConfig.core.isInsecureHttpAllowed).toBe(false);
+    });
+
+    it("parses PACKRAT_TRUST_PROXY booleans, hop counts, and CIDR lists and rejects control characters", () => {
+        process.env.PACKRAT_TRUST_PROXY = "false";
+        expect(ServerEnvironment.serverConfig(process.env).core.trustProxy).toBe(false);
+
+        process.env.PACKRAT_TRUST_PROXY = "0";
+        expect(ServerEnvironment.serverConfig(process.env).core.trustProxy).toBe(false);
+
+        process.env.PACKRAT_TRUST_PROXY = "true";
+        expect(ServerEnvironment.serverConfig(process.env).core.trustProxy).toBe(true);
+
+        process.env.PACKRAT_TRUST_PROXY = "2";
+        expect(ServerEnvironment.serverConfig(process.env).core.trustProxy).toBe(2);
+
+        process.env.PACKRAT_TRUST_PROXY = "loopback, 172.16.0.0/12";
+        expect(ServerEnvironment.serverConfig(process.env).core.trustProxy).toBe("loopback, 172.16.0.0/12");
+
+        process.env.PACKRAT_TRUST_PROXY = "1\nbad";
+        expect(() => ServerEnvironment.serverConfig(process.env)).toThrow("invalid_trust_proxy");
     });
 });
 

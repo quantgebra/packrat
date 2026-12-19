@@ -3,7 +3,8 @@ name: packrat-server
 description: >-
   Deploy, configure, administer, troubleshoot, and automate the PackRat artifact
   repository server: Docker Compose and Node daemon setup, environment variables
-  (PORT, HOST, PACKRAT_DATA_ROOT, DATABASE_URL), auth CLI account recovery,
+  (PORT, HOST, PACKRAT_TRUST_PROXY, PACKRAT_ALLOW_INSECURE_HTTP, PACKRAT_DATA_ROOT,
+  DATABASE_URL), auth CLI account recovery,
   local and OIDC sign-in, RBAC roles, permission rules, OIDC group mappings,
   service accounts, and API keys (with optional read-only ceiling), Maven
   repository management and safe release deletion, audit log monitoring, skills
@@ -39,6 +40,7 @@ pnpm --filter @quantgebra/packrat-server start
 | :--- | :--- | :--- |
 | `PORT` | `3000` | TCP port the HTTP server listens on (`1`–`65535`). |
 | `HOST` | *(all interfaces)* | Optional bind address (`0.0.0.0` in Docker, `127.0.0.1` behind a local reverse proxy). |
+| `PACKRAT_TRUST_PROXY` | `false` | Reverse-proxy trust for `X-Forwarded-*` client IP, host, and scheme resolution (`1` behind one Nginx/Caddy/Traefik hop, `loopback`, or subnet CIDR). |
 | `PACKRAT_DATA_ROOT` | `packrat-server/` *(or `/data` in Docker)* | Root directory holding `blobs/`, `oci/`, and (when `DATABASE_URL` is unset) `packrat.db`. |
 | `DATABASE_URL` | *(unset -> SQLite)* | Optional `postgres://...` connection URL for multi-process or external Postgres deployments. |
 | `PACKRAT_ALLOW_INSECURE_HTTP` | `false` | Set `true` (`1`) only in local plain-HTTP development to omit the `Secure` flag on `packrat_session` cookies. |

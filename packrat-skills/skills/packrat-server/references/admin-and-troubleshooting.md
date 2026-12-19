@@ -2,7 +2,7 @@
 
 ## 1. Reverse Proxy & External URLs
 
-- PackRat sets Express `trust proxy` to `1` hop and derives external URLs (OIDC callback redirects, NuGet v3 service-index URLs, npm tarball `dist.tarball` URLs, transaction `uploadUrl`, and `/llm-tools` copy snippets) from the incoming request's `Host` and `X-Forwarded-Proto` / `X-Forwarded-Host` headers.
+- PackRat defaults `PACKRAT_TRUST_PROXY` to `false` so untrusted direct clients cannot spoof `X-Forwarded-*` headers. Behind a reverse proxy, set `PACKRAT_TRUST_PROXY=1` (for one proxy hop, `2` for CDN + reverse proxy, or a trusted subnet/CIDR such as `loopback` or `172.16.0.0/12`) so PackRat derives external URLs (OIDC callback redirects, NuGet v3 service-index URLs, npm tarball `dist.tarball` URLs, transaction `uploadUrl`, and `/llm-tools` copy snippets) and client IPs from `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-For`.
 - Always terminate TLS at your reverse proxy (Caddy, Nginx, Traefik, AWS ALB) and forward `Host`, `X-Forwarded-Proto: https`, and `X-Forwarded-For`.
 - Configure generous request body limits on your reverse proxy (for example `client_max_body_size 512m;` in Nginx) so large OCI layers, `.nupkg` archives, Python wheels, and generic artifact bundles are not truncated before reaching PackRat.
 

@@ -9,6 +9,9 @@ import {ServerVersion} from "@/server/server-version";
 import * as moduleRegistry from "@/server/module-registry";
 import type {ModuleConfigEntry} from "@/server/module-registry";
 
+// how Express trusts X-Forwarded-* headers from reverse proxies: false (never), true, a hop count, or subnet names/CIDRs.
+export type TrustProxySetting = boolean | number | string;
+
 // =====================================================================================================================
 // the always-on server settings, as supplied by the caller.
 export type CoreConfigInput = {
@@ -16,6 +19,8 @@ export type CoreConfigInput = {
     port?: number;
     // address the HTTP listener binds to; null or absent binds all interfaces.
     host?: string | null;
+    // how Express trusts X-Forwarded-* headers from reverse proxies; defaults to false.
+    trustProxy?: TrustProxySetting;
     // whether static files are served with caching headers; defaults to true.
     isStaticCacheEnabled?: boolean;
     // delay between background cleanup runs, in milliseconds; zero disables the timer.
@@ -47,6 +52,8 @@ export type CoreConfig = {
     port: number;
     // address the HTTP listener binds to, or null for all interfaces.
     host: string | null;
+    // how Express trusts X-Forwarded-* headers from reverse proxies.
+    trustProxy: TrustProxySetting;
     // whether static files are served with caching headers.
     isStaticCacheEnabled: boolean;
     // delay between background cleanup runs, in milliseconds; zero disables the timer.
@@ -87,6 +94,16 @@ export class ServerConfig {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // valid Express trust-proxy setting variants: boolean, non-negative hop count, or non-control subnet/CIDR string.
+    private static readonly trustProxyBooleanSchema: z.ZodBoolean = z.boolean();
+    private static readonly trustProxyHopCountSchema: z.ZodNumber = z.number().int().nonnegative();
+    private static readonly trustProxyTextSchema: z.ZodString = z.string().min(1).regex(/^[^\u0000-\u001f\u007f]+$/);
+    private static readonly trustProxySchema: z.ZodType<TrustProxySetting> = z.union([
+        ServerConfig.trustProxyBooleanSchema,
+        ServerConfig.trustProxyHopCountSchema,
+        ServerConfig.trustProxyTextSchema,
+    ]);
+
     // -----------------------------------------------------------------------------------------------------------------
     // resolve the default skills directory from the @quantgebra/packrat-skills workspace dependency.
     private static defaultSkillsRoot(): string {
@@ -109,11 +126,14 @@ export class ServerConfig {
         const port: number = options.core.port ?? 3000;
         const portSchema: z.ZodNumber = z.number().int().min(1).max(65535);
         Validation.parse(portSchema, port, "invalid_port");
+        const trustProxy: TrustProxySetting = options.core.trustProxy ?? false;
+        Validation.parse(ServerConfig.trustProxySchema, trustProxy, "invalid_trust_proxy");
         Validation.parse(z.number().nonnegative(), options.core.cleanupIntervalMs, "invalid_cleanup_interval");
         const dataRoot: string = path.resolve(options.core.dataRoot || path.resolve(__dirname, "..", ".."));
         this.core = {
             port,
             host: options.core.host ?? null,
+            trustProxy,
             isStaticCacheEnabled: options.core.isStaticCacheEnabled ?? true,
             cleanupIntervalMs: options.core.cleanupIntervalMs,
             databaseUrl: options.core.databaseUrl,

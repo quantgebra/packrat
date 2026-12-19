@@ -17,6 +17,7 @@ services:
       - "127.0.0.1:${PACKRAT_HOST_PORT:-3000}:3000"
     environment:
       DATABASE_URL: ${DATABASE_URL:-}
+      PACKRAT_TRUST_PROXY: ${PACKRAT_TRUST_PROXY:-}
     volumes:
       # the SQLite database, uploaded artifacts and every other persistent file; keep this directory
       - ${PACKRAT_DATA_DIRECTORY:-./data}:/data

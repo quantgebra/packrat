@@ -13,9 +13,11 @@ OIDC identities are separate users even when they show the same email address.
 
 ## Server addresses
 
-Invitation, OIDC and package URLs use the scheme and host of each request. A reverse proxy must pass the public `Host`
-or `X-Forwarded-Host` and `X-Forwarded-Proto` headers so those URLs agree with the address registered at the OIDC
-provider. The authentication settings page shows the callback URL for the address used to open it.
+Invitation, OIDC and package URLs use the scheme and host of each request. When running behind a reverse proxy, set
+`PACKRAT_TRUST_PROXY` (for example `1` for one proxy hop, or the proxy's subnet/CIDR; defaults to `false`) and have the
+proxy pass the public `Host` or `X-Forwarded-Host` and `X-Forwarded-Proto` headers so those URLs agree with the address
+registered at the OIDC provider. The authentication settings page shows the callback URL for the address used to open
+it.
 
 No session secret is needed: the cookie carries a random secret and the database stores only its SHA-256 hash.
 

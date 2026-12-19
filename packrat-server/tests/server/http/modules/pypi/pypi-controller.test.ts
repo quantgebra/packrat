@@ -9,6 +9,7 @@ import * as testUtils from "@/tests/support/test-utils";
 import {TestServer} from "@/tests/support/test-server";
 import {PypiTestPackage} from "@/tests/support/pypi/pypi-test-package";
 import {ServerConfig} from "@/server/server-config";
+import type {TrustProxySetting} from "@/server/server-config";
 import {Main} from "@/main";
 import * as uploadKeyFixture from "@/tests/support/upload-key-fixture";
 
@@ -31,8 +32,8 @@ class PypiHttpFixture {
 
     // -----------------------------------------------------------------------------------------------------------------
     // create one test user, then obtain a personal API key for reads and an upload client key for publishing.
-    static async create(): Promise<PypiHttpFixture> {
-        const server: TestServer = await TestServer.create(testUtils.testDatabase);
+    static async create(trustProxy: TrustProxySetting = false): Promise<PypiHttpFixture> {
+        const server: TestServer = await TestServer.create(testUtils.testDatabase, {trustProxy});
         const browser: ReturnType<typeof request.agent> = await testUtils.loginTestUser(server.app, {subject: "python-owner", loginName: "python-owner"});
         const personalKey: string = await uploadKeyFixture.createPersonalApiKey(testUtils.testDatabase);
         const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
@@ -192,7 +193,7 @@ describe("Python package HTTP", () => {
     });
 
     it("escapes package text and requires the browser's origin before withdrawing a release", async () => {
-        const pypiHttpFixture: PypiHttpFixture = await PypiHttpFixture.create();
+        const pypiHttpFixture: PypiHttpFixture = await PypiHttpFixture.create(1);
         const sample: PypiTestPackage = new PypiTestPackage();
         const bytes: Buffer = sample.wheel(sample.metadata('<script>alert("package")</script>'));
         await pypiHttpFixture.publish(sample, bytes, pypiHttpFixture.uploadKey, 200);

@@ -8,9 +8,16 @@ import * as path from "node:path";
 import {onTestFinished} from "vitest";
 import {Main} from "@/main";
 import {ServerConfig} from "@/server/server-config";
+import type {TrustProxySetting} from "@/server/server-config";
 import type {TestDatabase} from "@/tests/support/test-database";
 import type {PackRatServer} from "@/server/packrat-server";
 import {TransactionClient} from "@/tests/support/transactions/transaction-client";
+
+// =====================================================================================================================
+// optional per-test HTTP server overrides for TestServer.create.
+export type TestServerOptions = {
+    trustProxy?: TrustProxySetting;
+};
 
 // =====================================================================================================================
 // this creates a real server with temporary file storage for HTTP tests.
@@ -21,13 +28,14 @@ export class TestServer {
     // =================================================================================================================
     // -----------------------------------------------------------------------------------------------------------------
     // reset test database rows, create temporary storage, and register server cleanup when the test ends.
-    static async create(testDatabase: TestDatabase): Promise<TestServer> {
+    static async create(testDatabase: TestDatabase, options: TestServerOptions = {}): Promise<TestServer> {
         let result: TestServer;
         await testDatabase.reset();
         const tempRoot: string = await fs.mkdtemp(path.join(os.tmpdir(), "packrat-http-test-"));
         try {
             const serverConfig: ServerConfig = new ServerConfig({
                 core: {
+                    trustProxy: options.trustProxy,
                     isTestLoginEnabled: true,
                     isInsecureHttpAllowed: true,
                     dataRoot: tempRoot,

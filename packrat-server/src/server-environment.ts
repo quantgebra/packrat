@@ -3,6 +3,7 @@
 
 import * as path from "node:path";
 import {ServerConfig} from "@/server/server-config";
+import type {TrustProxySetting} from "@/server/server-config";
 
 // =====================================================================================================================
 // the server's settings as the environment gives them.
@@ -20,6 +21,7 @@ export class ServerEnvironment {
             core: {
                 port: ServerEnvironment.parsePort(environment.PORT),
                 host: environment.HOST?.trim() || undefined,
+                trustProxy: ServerEnvironment.parseTrustProxy(environment.PACKRAT_TRUST_PROXY),
                 databaseUrl: environment.DATABASE_URL?.trim() || null,
                 dataRoot,
                 publicPath: path.join(packageRoot, "ui", "public"),
@@ -37,6 +39,34 @@ export class ServerEnvironment {
         let result: number | undefined;
         if (raw !== undefined && raw.trim().length > 0) {
             result = Number(raw.trim());
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // how Express trusts X-Forwarded-* headers: false by default, true, a hop count, or subnet names/CIDRs.
+    private static parseTrustProxy(raw: string | undefined): TrustProxySetting | undefined {
+        let result: TrustProxySetting | undefined;
+        if (raw !== undefined) {
+            if (/[\u0000-\u001f\u007f]/.test(raw)) {
+                throw new Error("invalid_trust_proxy");
+            }
+            const trimmed: string = raw.trim();
+            const lowerCased: string = trimmed.toLowerCase();
+            if (trimmed.length > 0) {
+                if (lowerCased === "false" || trimmed === "0") {
+                    result = false;
+                }
+                else if (lowerCased === "true") {
+                    result = true;
+                }
+                else if (/^\d+$/.test(trimmed)) {
+                    result = Number(trimmed);
+                }
+                else {
+                    result = trimmed;
+                }
+            }
         }
         return result;
     }
