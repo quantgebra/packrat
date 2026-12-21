@@ -8,7 +8,18 @@ Agent skills for coding assistants (Claude Code, Google Antigravity, Kimi Code, 
 - **`packrat-server`** — Deploy, configure, administer, troubleshoot, and integrate LLMs (`/mcp`) with a self-hosted
   PackRat server.
 
-## Install skills locally
+## Install from a running PackRat server (`npx skills`)
+
+Every PackRat server publishes a version-matched Agent Skills Discovery v0.2.0 manifest at
+`/.well-known/agent-skills/index.json` (and `/.well-known/skills/index.json`). Install or update both skills directly
+from your server:
+
+```sh
+npx skills add https://packrat.example -g --skill '*' -y
+npx skills update -g
+```
+
+## Install from npm (`@quantgebra/packrat-skills`)
 
 Install into `~/.agents/skills` and symlink into `~/.claude/skills`, `~/.gemini/config/skills`, and
 `~/.kimi-code/skills`:
@@ -30,5 +41,5 @@ Commands:
 - `packrat-skills list` — list the shipped skill names.
 - `packrat-skills path` — print the absolute filesystem path to the packaged `skills/` directory.
 
-A running PackRat server also serves this exact package's skills as a version-matched `.tar.gz` archive at
-`GET /api/skills.tar.gz` (and `/llm-tools` in the browser UI).
+A running PackRat server also serves a combined `.tar.gz` fallback archive at `GET /api/skills.tar.gz` (and
+`/llm-tools` in the browser UI).

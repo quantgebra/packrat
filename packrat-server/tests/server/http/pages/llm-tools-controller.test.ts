@@ -1,9 +1,12 @@
-// this file checks the shipped agent skills, /api/skills*, and the /llm-tools browser guide: frontmatter and reference
-// links stay valid and in sync with the MCP tools catalog, API endpoints enforce API-key authentication (rejecting
-// cookie-only requests), the .tar.gz archive extracts cleanly and matches source files, and signed-in browser users see
-// the Integrate -> LLM tools sidebar page and download link.
+// this file checks the shipped agent skills, the public Agent Skills Discovery v0.2.0 endpoints
+// (/.well-known/agent-skills/* and /.well-known/skills/*), the /api/skills* fallback routes, and the /llm-tools
+// browser guide: frontmatter and reference links stay valid and in sync with the MCP tools catalog, well-known indexes
+// and root-level per-skill archives work unauthenticated with matching SHA-256 digests, API fallback endpoints enforce
+// API-key authentication (rejecting cookie-only requests), and signed-in browser users see the `npx skills` commands,
+// fallback archive download, and MCP snippets.
 
 import * as childProcess from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,7 +16,11 @@ import {afterAll, describe, expect, it} from "vitest";
 import {McpTools} from "@/http/mcp/mcp-tools";
 import type {McpToolDefinition} from "@/http/mcp/mcp-tools";
 import {SkillsArchive} from "@/http/skills/skills-archive";
-import type {SkillSummary} from "@/http/skills/skills-archive";
+import type {
+    SkillSummary,
+    WellKnownSkillEntryJsonType,
+    WellKnownSkillsIndexJsonType,
+} from "@/http/skills/skills-archive";
 import {TestServer} from "@/tests/support/test-server";
 import * as testUtils from "@/tests/support/test-utils";
 import * as uploadKeyFixture from "@/tests/support/upload-key-fixture";
@@ -25,11 +32,20 @@ const execFileAsync: (
 
 // matches relative markdown links (./references/...) inside SKILL.md files.
 const RELATIVE_LINK_REGEXP: RegExp = /\]\((\.\/[^)#]+)(?:#[^)]+)?\)/g;
+// matches an Agent Skills Discovery v0.2.0 sha256:<64-lowercase-hex> digest.
+const WELL_KNOWN_DIGEST_REGEXP: RegExp = /^sha256:[a-f0-9]{64}$/;
+// matches a valid Agent Skills Discovery v0.2.0 skill name.
+const WELL_KNOWN_NAME_REGEXP: RegExp = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 // path to the @quantgebra/packrat-skills package's shipped skills directory.
 const SKILLS_DIRECTORY_PATH: string = path.join(
     path.dirname(require.resolve("@quantgebra/packrat-skills/package.json")),
     "skills",
 );
+// well-known discovery prefixes probed by `npx skills`.
+const WELL_KNOWN_PREFIXES: readonly [string, string] = [
+    "/.well-known/agent-skills",
+    "/.well-known/skills",
+];
 // maximum time allowed for an HTTP skills archive round-trip and tar extraction test.
 const TEST_TIMEOUT_MS: number = 15000;
 
@@ -94,6 +110,113 @@ describe("shipped agent skills and LLM tools page", () => {
             expect(apiAndMcpReferenceText).toContain(`\`${definition.name}\``);
         }
     });
+
+    it("serves public Agent Skills Discovery v0.2.0 manifests, root-level archives, and raw skill files", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const archive: SkillsArchive = SkillsArchive.fromDirectory(SKILLS_DIRECTORY_PATH);
+        const summaryEntries: Array<[string, SkillSummary]> = archive
+            .summaries()
+            .map((summary) => [summary.name, summary]);
+        const summariesByName: Map<string, SkillSummary> = new Map(summaryEntries);
+        const tempRoot: string = await fs.mkdtemp(path.join(os.tmpdir(), "packrat-well-known-skills-test-"));
+
+        try {
+            for (const prefix of WELL_KNOWN_PREFIXES) {
+                // index.json is publicly reachable with no session cookie or API key.
+                const indexResponse: request.Response = await request(testServer.app)
+                    .get(`${prefix}/index.json`)
+                    .expect(200);
+                const indexBody: WellKnownSkillsIndexJsonType = indexResponse.body as WellKnownSkillsIndexJsonType;
+
+                expect(indexBody.$schema).toBe("https://schemas.agentskills.io/discovery/0.2.0/schema.json");
+                expect(indexBody.skills.map((entry) => entry.name)).toEqual([
+                    "packrat-packages",
+                    "packrat-server",
+                ]);
+
+                for (const entry of indexBody.skills) {
+                    const expectedEntry: WellKnownSkillEntryJsonType = entry;
+                    expect(expectedEntry.name).toMatch(WELL_KNOWN_NAME_REGEXP);
+                    expect(expectedEntry.type).toBe("archive");
+                    expect(expectedEntry.description.length).toBeGreaterThanOrEqual(1);
+                    expect(expectedEntry.description.length).toBeLessThanOrEqual(1024);
+                    expect(expectedEntry.url).toBe(`${prefix}/${expectedEntry.name}.tar.gz`);
+                    expect(expectedEntry.digest).toMatch(WELL_KNOWN_DIGEST_REGEXP);
+
+                    // download the per-skill .tar.gz unauthenticated and verify its SHA-256 digest and root layout.
+                    const skillArchiveResponse: request.Response = await request(testServer.app)
+                        .get(expectedEntry.url)
+                        .buffer(true)
+                        .parse(binaryParser)
+                        .expect(200);
+                    expect(skillArchiveResponse.headers["content-type"]).toMatch(/application\/gzip/);
+                    expect(skillArchiveResponse.headers["content-disposition"]).toContain(
+                        `attachment; filename="${expectedEntry.name}.tar.gz"`,
+                    );
+
+                    const skillArchiveBytes: Buffer = skillArchiveResponse.body as Buffer;
+                    const computedDigest: string =
+                        `sha256:${crypto.createHash("sha256").update(skillArchiveBytes).digest("hex")}`;
+                    expect(computedDigest).toBe(expectedEntry.digest);
+
+                    // .tgz alias returns the exact same archive bytes.
+                    const tgzAliasResponse: request.Response = await request(testServer.app)
+                        .get(`${prefix}/${expectedEntry.name}.tgz`)
+                        .buffer(true)
+                        .parse(binaryParser)
+                        .expect(200);
+                    expect((tgzAliasResponse.body as Buffer).equals(skillArchiveBytes)).toBe(true);
+
+                    const safePrefixLabel: string = prefix.replace(/[^a-z0-9]+/gi, "-");
+                    const tarPath: string = path.join(tempRoot, `${safePrefixLabel}-${expectedEntry.name}.tar.gz`);
+                    const extractDirectory: string = path.join(
+                        tempRoot,
+                        `extract-${safePrefixLabel}-${expectedEntry.name}`,
+                    );
+                    await fs.mkdir(extractDirectory, {recursive: true});
+                    await fs.writeFile(tarPath, skillArchiveBytes);
+                    await execFileAsync("tar", ["-xzf", tarPath, "-C", extractDirectory]);
+
+                    const summary: SkillSummary | undefined = summariesByName.get(expectedEntry.name);
+                    expect(summary).toBeDefined();
+
+                    for (const relativeFile of summary?.files ?? []) {
+                        const expectedBytes: Buffer = await fs.readFile(
+                            path.join(SKILLS_DIRECTORY_PATH, expectedEntry.name, relativeFile),
+                        );
+                        // per-skill archives place SKILL.md and references/* directly at the archive root.
+                        const extractedBytes: Buffer = await fs.readFile(
+                            path.join(extractDirectory, relativeFile),
+                        );
+                        expect(extractedBytes.equals(expectedBytes)).toBe(true);
+
+                        // raw file route serves identical bytes unauthenticated.
+                        const rawFileResponse: request.Response = await request(testServer.app)
+                            .get(`${prefix}/${expectedEntry.name}/${relativeFile}`)
+                            .buffer(true)
+                            .parse(binaryParser)
+                            .expect(200);
+                        expect(rawFileResponse.headers["content-type"]).toMatch(/text\/markdown/);
+                        expect((rawFileResponse.body as Buffer).equals(expectedBytes)).toBe(true);
+                    }
+                }
+
+                // unknown skill archives and missing raw files return 404.
+                await request(testServer.app).get(`${prefix}/nonexistent-skill.tar.gz`).expect(404);
+                await request(testServer.app).get(`${prefix}/packrat-server/nonexistent.md`).expect(404);
+                await request(testServer.app).get(`${prefix}/nonexistent-skill/SKILL.md`).expect(404);
+            }
+        }
+        finally {
+            await fs.rm(
+                tempRoot,
+                {
+                    recursive: true,
+                    force: true,
+                },
+            );
+        }
+    }, TEST_TIMEOUT_MS);
 
     it("serves skills over API-key endpoints and renders the logged-in /llm-tools guide and archive download", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
@@ -161,12 +284,16 @@ describe("shipped agent skills and LLM tools page", () => {
                 }
             }
 
-            // signed-in browser user sees Integrate -> LLM tools marked current, all snippets, and every MCP tool.
+            // signed-in browser user sees Integrate -> LLM tools marked current, `npx skills` discovery, all snippets,
+            // and every MCP tool.
             const pageResponse: request.Response = await browser.get("/llm-tools").expect(200);
             expect(pageResponse.text).toContain('<div class="nav-heading">Integrate</div>');
             expect(pageResponse.text).toContain('href="/llm-tools" aria-current="page"');
             expect(pageResponse.text).toContain("packrat-packages");
             expect(pageResponse.text).toContain("packrat-server");
+            expect(pageResponse.text).toContain("/.well-known/agent-skills/index.json");
+            expect(pageResponse.text).toContain("npx skills add ");
+            expect(pageResponse.text).toContain("npx skills update -g");
             expect(pageResponse.text).toContain("/llm-tools/skills.tar.gz");
             expect(pageResponse.text).toContain("/api/skills.tar.gz");
             expect(pageResponse.text).toContain("/mcp");
@@ -191,10 +318,13 @@ describe("shipped agent skills and LLM tools page", () => {
             expect((browserArchive.body as Buffer).equals(archiveBytes)).toBe(true);
         }
         finally {
-            await fs.rm(tempRoot, {
-                recursive: true,
-                force: true,
-            });
+            await fs.rm(
+                tempRoot,
+                {
+                    recursive: true,
+                    force: true,
+                },
+            );
         }
     }, TEST_TIMEOUT_MS);
 });

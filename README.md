@@ -57,8 +57,9 @@ container with one data volume: a SQLite database by default, or Postgres when c
   or whole-account disablement at any time. Administrators can delete unused Maven releases or packages when they have
   no recorded downloads or same-repository dependents.
 - **Agent skills and MCP**: ships version-matched agent skills (`@quantgebra/packrat-skills`: `packrat-packages` and
-  `packrat-server`, downloadable from a running server as `/api/skills.tar.gz`) and a built-in read-only Streamable HTTP
-  Model Context Protocol endpoint (`/mcp`) documented at `/llm-tools`.
+  `packrat-server`, installable directly from a running server with `npx skills add <server-url>` via
+  `/.well-known/agent-skills/index.json` or downloadable as `/api/skills.tar.gz`) and a built-in read-only Streamable
+  HTTP Model Context Protocol endpoint (`/mcp`) documented at `/llm-tools`.
 
 ## Why
 

@@ -1,6 +1,9 @@
-// this reads the agent skills shipped with the server and packs them into a deterministic .tar.gz archive ready to
-// unpack straight into ~/.agents/skills.
+// this reads the agent skills shipped with the server and pre-builds both the combined .tar.gz archive (for
+// /api/skills.tar.gz and browser downloads) and the per-skill root-level archives, SHA-256 digests, and raw file
+// buffers served by the public Agent Skills Discovery v0.2.0 endpoints (/.well-known/agent-skills/* and
+// /.well-known/skills/*) consumed by `npx skills`.
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import type {Dirent} from "node:fs";
 import * as path from "node:path";
@@ -16,10 +19,36 @@ export type SkillSummary = {
 };
 
 // =====================================================================================================================
-// one file belonging to a skill, ready to be written into a tar archive under <skill>/<relativePath>.
+// one entry in the Agent Skills Discovery v0.2.0 well-known index.json manifest.
+export type WellKnownSkillEntryJsonType = {
+    name: string;
+    type: "archive";
+    description: string;
+    url: string;
+    digest: string;
+};
+
+// =====================================================================================================================
+// the Agent Skills Discovery v0.2.0 well-known index.json document.
+export type WellKnownSkillsIndexJsonType = {
+    $schema: string;
+    skills: WellKnownSkillEntryJsonType[];
+};
+
+// =====================================================================================================================
+// one file ready to be written into a tar archive at archivePath.
 type SkillArchiveFile = {
     archivePath: string;
     content: Buffer;
+};
+
+// =====================================================================================================================
+// pre-built per-skill archive, SHA-256 digest, and raw file buffers kept in memory for well-known skill requests.
+type PackagedSkill = {
+    summary: SkillSummary;
+    archiveBytes: Buffer;
+    archiveDigest: string;
+    filesByRelativePath: ReadonlyMap<string, Buffer>;
 };
 
 // =====================================================================================================================
@@ -44,21 +73,26 @@ const DETERMINISTIC_MTIME_SECONDS: number = 1_700_000_000;
 // permissions of directories and regular files inside the skill archive.
 const DIRECTORY_MODE_OCTAL: number = 0o755;
 const FILE_MODE_OCTAL: number = 0o644;
+// maximum description length allowed by the Agent Skills Discovery v0.2.0 schema.
+const MAXIMUM_WELL_KNOWN_DESCRIPTION_LENGTH: number = 1024;
 // matches the YAML frontmatter block at the start of a SKILL.md file.
 const FRONTMATTER_REGEXP: RegExp = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 // =====================================================================================================================
-// reads the agent skills shipped with the server and packs them into a deterministic .tar.gz archive.
+// reads the agent skills shipped with the server and packs deterministic combined and per-skill .tar.gz archives.
 export class SkillsArchive {
 
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // schema identifier for the Agent Skills Discovery v0.2.0 well-known index manifest.
+    static readonly WELL_KNOWN_SCHEMA_URL: string = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
+
     // -----------------------------------------------------------------------------------------------------------------
-    // loads every skill subfolder containing SKILL.md from the given directory and builds its summary list and gzipped
-    // tar archive.
+    // loads every skill subfolder containing SKILL.md from the given directory and pre-builds the combined archive,
+    // per-skill archives with SKILL.md at the archive root, SHA-256 digests, and raw file lookup maps.
     static fromDirectory(skillsDirectory: string): SkillsArchive {
-        let result: SkillsArchive = new SkillsArchive([], SkillsArchive.compressTar([]));
+        let result: SkillsArchive = new SkillsArchive([], SkillsArchive.compressTar([]), new Map());
         const doesDirectoryExist: boolean = fs.existsSync(skillsDirectory);
 
         if (doesDirectoryExist) {
@@ -67,8 +101,9 @@ export class SkillsArchive {
                 .filter((entry) => SkillsArchive.isVisibleSkillDirectory(skillsDirectory, entry))
                 .sort((left, right) => left.name.localeCompare(right.name));
             const loadedSummaries: SkillSummary[] = [];
-            const directoryArchivePaths: string[] = [];
-            const archiveFiles: SkillArchiveFile[] = [];
+            const combinedDirectoryPaths: string[] = [];
+            const combinedArchiveFiles: SkillArchiveFile[] = [];
+            const packagedSkillsByName: Map<string, PackagedSkill> = new Map();
 
             for (const directoryEntry of skillDirectoryEntries) {
                 const skillFolderName: string = directoryEntry.name;
@@ -79,26 +114,51 @@ export class SkillsArchive {
                     skillFolderName,
                 );
                 const relativeFiles: string[] = [];
+                const singleSkillDirectoryPaths: string[] = [];
+                const singleSkillArchiveFiles: SkillArchiveFile[] = [];
+                const filesByRelativePath: Map<string, Buffer> = new Map();
 
-                directoryArchivePaths.push(`${skillFolderName}/`);
+                combinedDirectoryPaths.push(`${skillFolderName}/`);
                 SkillsArchive.collectFiles(
                     skillRoot,
                     "",
                     skillFolderName,
                     relativeFiles,
-                    directoryArchivePaths,
-                    archiveFiles,
+                    combinedDirectoryPaths,
+                    combinedArchiveFiles,
+                    singleSkillDirectoryPaths,
+                    singleSkillArchiveFiles,
+                    filesByRelativePath,
                 );
-                loadedSummaries.push({
+
+                const summary: SkillSummary = {
                     name: frontmatter.name,
                     description: frontmatter.description,
                     files: relativeFiles,
-                });
+                };
+                const singleSkillBytes: Buffer = SkillsArchive.buildGzippedTar(
+                    singleSkillDirectoryPaths,
+                    singleSkillArchiveFiles,
+                );
+                const singleSkillDigest: string =
+                    `sha256:${crypto.createHash("sha256").update(singleSkillBytes).digest("hex")}`;
+
+                loadedSummaries.push(summary);
+                packagedSkillsByName.set(
+                    summary.name,
+                    {
+                        summary,
+                        archiveBytes: singleSkillBytes,
+                        archiveDigest: singleSkillDigest,
+                        filesByRelativePath,
+                    },
+                );
             }
 
             result = new SkillsArchive(
                 loadedSummaries,
-                SkillsArchive.buildGzippedTar(directoryArchivePaths, archiveFiles),
+                SkillsArchive.buildGzippedTar(combinedDirectoryPaths, combinedArchiveFiles),
+                packagedSkillsByName,
             );
         }
 
@@ -208,14 +268,18 @@ export class SkillsArchive {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // walks a skill folder in alphabetical order, recording subdirectories and regular files while skipping dot-files.
+    // walks a skill folder in alphabetical order, recording entries for both the combined archive (<skill>/<path>) and
+    // the per-skill root-level archive (<path>).
     private static collectFiles(
         skillRoot: string,
         relativeDirectory: string,
         skillFolderName: string,
         relativeFiles: string[],
-        directoryArchivePaths: string[],
-        archiveFiles: SkillArchiveFile[],
+        combinedDirectoryPaths: string[],
+        combinedArchiveFiles: SkillArchiveFile[],
+        singleSkillDirectoryPaths: string[],
+        singleSkillArchiveFiles: SkillArchiveFile[],
+        filesByRelativePath: Map<string, Buffer>,
     ): void {
         let currentDirectory: string = skillRoot;
 
@@ -234,23 +298,33 @@ export class SkillsArchive {
                 : `${relativeDirectory}/${entry.name}`;
 
             if (entry.isDirectory()) {
-                directoryArchivePaths.push(`${skillFolderName}/${childRelativePosix}/`);
+                combinedDirectoryPaths.push(`${skillFolderName}/${childRelativePosix}/`);
+                singleSkillDirectoryPaths.push(`${childRelativePosix}/`);
                 SkillsArchive.collectFiles(
                     skillRoot,
                     childRelativePosix,
                     skillFolderName,
                     relativeFiles,
-                    directoryArchivePaths,
-                    archiveFiles,
+                    combinedDirectoryPaths,
+                    combinedArchiveFiles,
+                    singleSkillDirectoryPaths,
+                    singleSkillArchiveFiles,
+                    filesByRelativePath,
                 );
             }
             else if (entry.isFile()) {
                 const fullFilePath: string = path.join(currentDirectory, entry.name);
+                const content: Buffer = fs.readFileSync(fullFilePath);
                 relativeFiles.push(childRelativePosix);
-                archiveFiles.push({
+                combinedArchiveFiles.push({
                     archivePath: `${skillFolderName}/${childRelativePosix}`,
-                    content: fs.readFileSync(fullFilePath),
+                    content,
                 });
+                singleSkillArchiveFiles.push({
+                    archivePath: childRelativePosix,
+                    content,
+                });
+                filesByRelativePath.set(childRelativePosix, content);
             }
         }
     }
@@ -406,18 +480,37 @@ export class SkillsArchive {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // ensures a skill description fits within the 1024-character limit enforced by the v0.2.0 discovery schema.
+    private static clampWellKnownDescription(description: string): string {
+        let result: string = description;
+
+        if (description.length > MAXIMUM_WELL_KNOWN_DESCRIPTION_LENGTH) {
+            result = `${description.slice(0, MAXIMUM_WELL_KNOWN_DESCRIPTION_LENGTH - 1)}…`;
+        }
+
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================
     // metadata for each shipped skill, sorted by folder name.
     private readonly skillSummaries: readonly SkillSummary[];
-    // pre-built .tar.gz archive bytes ready to serve over HTTP.
+    // pre-built combined .tar.gz archive bytes ready to serve over /api/skills.tar.gz and browser downloads.
     private readonly gzippedTarBytes: Buffer;
+    // per-skill root-level archives, digests, and raw file buffers keyed by skill name.
+    private readonly packagedSkillsByName: ReadonlyMap<string, PackagedSkill>;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(skillSummaries: readonly SkillSummary[], gzippedTarBytes: Buffer) {
+    constructor(
+        skillSummaries: readonly SkillSummary[],
+        gzippedTarBytes: Buffer,
+        packagedSkillsByName: ReadonlyMap<string, PackagedSkill> = new Map(),
+    ) {
         this.skillSummaries = skillSummaries;
         this.gzippedTarBytes = gzippedTarBytes;
+        this.packagedSkillsByName = packagedSkillsByName;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -428,8 +521,53 @@ export class SkillsArchive {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the .tar.gz bytes containing every skill directory.
+    // the combined .tar.gz bytes containing every skill directory under <skillName>/.
     archiveBytes(): Buffer {
         return this.gzippedTarBytes;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // builds the Agent Skills Discovery v0.2.0 index.json payload with archive URLs under the requested prefix.
+    wellKnownIndex(wellKnownPrefix: string): WellKnownSkillsIndexJsonType {
+        const normalizedPrefix: string = wellKnownPrefix.replace(/\/+$/, "");
+        const entries: WellKnownSkillEntryJsonType[] = [];
+
+        for (const summary of this.skillSummaries) {
+            const packaged: PackagedSkill | undefined = this.packagedSkillsByName.get(summary.name);
+
+            if (packaged !== undefined) {
+                entries.push({
+                    name: summary.name,
+                    type: "archive",
+                    description: SkillsArchive.clampWellKnownDescription(summary.description),
+                    url: `${normalizedPrefix}/${summary.name}.tar.gz`,
+                    digest: packaged.archiveDigest,
+                });
+            }
+        }
+
+        const result: WellKnownSkillsIndexJsonType = {
+            $schema: SkillsArchive.WELL_KNOWN_SCHEMA_URL,
+            skills: entries,
+        };
+
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the per-skill .tar.gz bytes (with SKILL.md at the archive root), or null when no skill has that name.
+    skillArchiveBytes(skillName: string): Buffer | null {
+        const packaged: PackagedSkill | undefined = this.packagedSkillsByName.get(skillName);
+        const result: Buffer | null = packaged === undefined ? null : packaged.archiveBytes;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the raw bytes of one file inside a shipped skill, or null when the skill or relative file path does not exist.
+    skillFileBytes(skillName: string, relativePath: string): Buffer | null {
+        const packaged: PackagedSkill | undefined = this.packagedSkillsByName.get(skillName);
+        const fileBytes: Buffer | undefined = packaged?.filesByRelativePath.get(relativePath);
+        const result: Buffer | null = fileBytes ?? null;
+        return result;
     }
 }

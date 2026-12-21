@@ -106,7 +106,7 @@ packrat-cli/                  @quantgebra/packrat-cli package: the packrat comma
   tests/                      node:test unit tests and server-backed integration tests
 
 packrat-skills/               @quantgebra/packrat-skills package: shipped agent skills and local installer CLI
-  skills/                     packrat-packages and packrat-server skill directories served by /api/skills.tar.gz
+  skills/                     packrat-packages and packrat-server skill directories served by /.well-known/agent-skills/* and /api/skills.tar.gz
   src/                        SkillsCatalog and packrat-skills CLI
   tests/                      node:test unit tests
 ```

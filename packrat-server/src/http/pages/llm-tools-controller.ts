@@ -1,6 +1,7 @@
 // dedicated guide and download page at /llm-tools: explains how PackRat's shipped Agent Skills and built-in Streamable
-// HTTP MCP server work together, offers the version-matched skills archive for download, and renders copy-ready setup
-// snippets for Claude Code, Antigravity, and Kimi Code.
+// HTTP MCP server work together, presents `npx skills add <server-url>` against the public well-known discovery index
+// alongside the offline .tar.gz fallback, and renders copy-ready MCP setup snippets for Claude Code, Antigravity, and
+// Kimi Code.
 
 import * as express from "express";
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
@@ -47,12 +48,16 @@ type McpToolRowView = {
 // what views/llm-tools.html is filled from.
 type LlmToolsPageView = {
     address: string;
+    wellKnownIndexUrl: string;
     mcpUrl: string;
     archiveFileName: string;
     skills: SkillView[];
     hasSkills: boolean;
     skillCount: number;
     skillWord: string;
+    npxSkillsInstallSnippet: string;
+    npxSkillsInteractiveSnippet: string;
+    npxSkillsUpdateSnippet: string;
     credentialsFileSnippet: string;
     curlInstallSnippet: string;
     tarExtractSnippet: string;
@@ -80,6 +85,33 @@ export class LlmToolsController {
     // CLASS
     // =================================================================================================================
     // -----------------------------------------------------------------------------------------------------------------
+    // builds the primary `npx skills` one-liner installing all shipped skills globally across detected coding agents.
+    private static buildNpxSkillsInstallSnippet(address: string): string {
+        const result: string = `npx skills add ${address} -g --skill '*' -y`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // builds the interactive `npx skills` command for choosing specific agents or project-scoped installation.
+    private static buildNpxSkillsInteractiveSnippet(address: string): string {
+        const result: string = [
+            `# Interactive agent & skill picker (global):`,
+            `npx skills add ${address} -g`,
+            "",
+            "# Refresh installed skills anytime after PackRat upgrades:",
+            "npx skills update -g",
+        ].join("\n");
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // builds the `npx skills update` command for refreshing installed skills.
+    private static buildNpxSkillsUpdateSnippet(): string {
+        const result: string = "npx skills update -g";
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // builds the one-time setup snippet creating ~/.config/packrat/credentials.env with owner-only permissions.
     private static buildCredentialsFileSnippet(): string {
         const result: string = [
@@ -94,7 +126,7 @@ export class LlmToolsController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // builds the curl command that downloads and extracts this server's skills into ~/.agents/skills.
+    // builds the fallback curl command that downloads and extracts this server's skills into ~/.agents/skills.
     private static buildCurlInstallSnippet(address: string): string {
         const result: string = [
             "mkdir -p ~/.agents/skills",
@@ -255,9 +287,10 @@ export class LlmToolsController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // GET /llm-tools: renders the LLM tools guide with URLs matching the incoming request's origin.
+    // serves GET /llm-tools: renders the LLM tools guide with URLs matching the incoming request's origin.
     private showPage(request: express.Request, response: express.Response): void {
         const address: string = requestOrigin.originOf(request);
+        const wellKnownIndexUrl: string = `${address}${SkillsController.WELL_KNOWN_INDEX_PATH}`;
         const mcpUrl: string = `${address}/mcp`;
         const summaries: SkillSummary[] = this.skillsArchive.summaries();
         const skillViews: SkillView[] = summaries.map((summary) => ({
@@ -271,12 +304,16 @@ export class LlmToolsController {
         const toolRows: McpToolRowView[] = toolDefinitions.map((definition) => LlmToolsController.toolRowOf(definition));
         const content: string = this.template.render({
             address,
+            wellKnownIndexUrl,
             mcpUrl,
             archiveFileName: SkillsController.ARCHIVE_FILE_NAME,
             skills: skillViews,
             hasSkills: skillViews.length > 0,
             skillCount: skillViews.length,
             skillWord: skillViews.length === 1 ? "skill" : "skills",
+            npxSkillsInstallSnippet: LlmToolsController.buildNpxSkillsInstallSnippet(address),
+            npxSkillsInteractiveSnippet: LlmToolsController.buildNpxSkillsInteractiveSnippet(address),
+            npxSkillsUpdateSnippet: LlmToolsController.buildNpxSkillsUpdateSnippet(),
             credentialsFileSnippet: LlmToolsController.buildCredentialsFileSnippet(),
             curlInstallSnippet: LlmToolsController.buildCurlInstallSnippet(address),
             tarExtractSnippet: LlmToolsController.buildTarExtractSnippet(),
@@ -302,7 +339,7 @@ export class LlmToolsController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // GET /llm-tools/skills.tar.gz: downloads the shipped agent skills archive directly in the browser.
+    // serves GET /llm-tools/skills.tar.gz: downloads the shipped agent skills archive directly in the browser.
     private downloadSkills(_request: express.Request, response: express.Response): void {
         SkillsController.sendArchive(response, this.skillsArchive);
     }

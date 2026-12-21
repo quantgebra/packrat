@@ -142,15 +142,11 @@
             </div>
 
             <h3 class="workbench-subheading">Workstation usage preview</h3>
-            <pre># ~/.config/packrat/credentials.env (mode 600)
-PACKRAT_API_KEY=pr_&lt;shown-once-after-creation&gt;
+            <pre># Install version-matched agent skills from this server
+npx skills add {{address}} -g --skill '*' -y
 
-# Download skills matching this server
-(
-  . ~/.config/packrat/credentials.env
-  curl -fsSL -H "Authorization: Bearer $PACKRAT_API_KEY" \
-    {{address}}/api/skills.tar.gz
-) | tar -xz -C ~/.agents/skills</pre>
+# ~/.config/packrat/credentials.env (mode 600)
+PACKRAT_API_KEY=pr_&lt;shown-once-after-creation&gt;</pre>
         </div>
     </section>
 </div>

@@ -6,9 +6,12 @@
 | :--- | :--- | :--- |
 | `GET /health` | None | Liveness and stamped build identity: `{ "status": "ok", "version": "0.1.0-...", "commit": "abc1234", "builtAt": "..." }`. |
 | `GET /api/features` | None | Boolean map of enabled package modules (`maven`, `nuget`, `pypi`, `artifacts`, `oci`, `npm`). |
-| `GET /api/skills` | API key (`Bearer pr_...`) | Lists every agent skill shipped with this server (`name`, `description`, `files`). |
-| `GET /api/skills.tar.gz` | API key (`Bearer pr_...`) | Downloads `packrat-skills.tar.gz` ready to unpack straight into `~/.agents/skills`. |
-| `GET /llm-tools` | Browser login session | Interactive Web UI guide for downloading skills and connecting MCP clients. |
+| `GET /.well-known/agent-skills/index.json` *(alias `/.well-known/skills/index.json`)* | None | Agent Skills Discovery v0.2.0 manifest consumed by `npx skills add <server-url>`, listing per-skill `type: "archive"` URLs and `sha256:...` digests. |
+| `GET /.well-known/agent-skills/<skill>.tar.gz` *(alias `/.well-known/skills/<skill>.tar.gz`)* | None | Per-skill `.tar.gz` archive (with `SKILL.md` at the archive root) matching the `digest` advertised in `index.json`. |
+| `GET /.well-known/agent-skills/<skill>/<file>` *(alias `/.well-known/skills/<skill>/<file>`)* | None | Raw file from a shipped skill directory (for example `SKILL.md` or `references/api-and-mcp.md`). |
+| `GET /api/skills` | API key (`Bearer pr_...`) | Fallback JSON list of every agent skill shipped with this server (`name`, `description`, `files`). |
+| `GET /api/skills.tar.gz` | API key (`Bearer pr_...`) | Fallback combined `packrat-skills.tar.gz` archive ready to unpack straight into `~/.agents/skills`. |
+| `GET /llm-tools` | Browser login session | Interactive Web UI guide for installing skills (`npx skills` or `.tar.gz`) and connecting MCP clients. |
 | `GET /llm-tools/skills.tar.gz` *(alias `/account/keys/skills.tar.gz`)* | Browser login session | Browser download of `packrat-skills.tar.gz`. |
 | `POST /mcp` *(alias `POST /api/mcp`)* | API key (`Bearer pr_...`) | Stateless Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint (`GET`/`DELETE` return `405`). |
 | `POST /transactions` & `/transactions/:id/*` | API key (`Bearer pr_...`) with publish permission | Atomic multi-file staging, provenance metadata (`PATCH /transactions/:id/metadata`), status inspection, commit, and cancel. |

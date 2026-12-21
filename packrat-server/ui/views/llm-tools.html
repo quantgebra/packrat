@@ -2,12 +2,13 @@
     <div>
         <h1>LLM tools</h1>
         <p class="subtitle">
-            Agent skills and the Model Context Protocol (MCP) endpoint shipped with this PackRat server.
+            Agent skills (via <code>.well-known/agent-skills</code> &amp; <code>npx skills</code>) and the Model Context
+            Protocol (MCP) endpoint shipped with this PackRat server.
         </p>
     </div>
     <div class="page-actions">
         <a class="button" href="/account/keys">Manage API keys</a>
-        <a class="button primary" href="/llm-tools/skills.tar.gz">Download skills (.tar.gz)</a>
+        <a class="button" href="/llm-tools/skills.tar.gz">Download skills (.tar.gz)</a>
     </div>
 </div>
 
@@ -17,12 +18,12 @@
         <span class="badge success">Version-matched to this server</span>
     </div>
     <p class="llm-hero-note">
-        <strong>Agent skills</strong> teach coding agents (Claude Code, Antigravity, Kimi Code) how to configure native
-        package clients (Maven, npm, NuGet, PyPI, OCI, Generic Artifacts), drive transactional CI publishes with the
-        <code>packrat</code> CLI, and administer or troubleshoot a PackRat server. <strong>The MCP endpoint</strong>
-        gives any MCP client live, read-only tools against this running server to search repositories and packages,
-        inspect versions, files, SHA-256 checksums, dependencies, download counts, and GitHub build provenance, or
-        examine publish transactions.
+        <strong>Agent skills</strong> teach coding agents (Claude Code, Antigravity, Kimi Code, Cursor, Codex) how to
+        configure native package clients (Maven, npm, NuGet, PyPI, OCI, Generic Artifacts), drive transactional CI
+        publishes with the <code>packrat</code> CLI, and administer or troubleshoot a PackRat server.
+        <strong>The MCP endpoint</strong> gives any MCP client live, read-only tools against this running server to
+        search repositories and packages, inspect versions, files, SHA-256 checksums, dependencies, download counts, and
+        GitHub build provenance, or examine publish transactions.
     </p>
     <div class="llm-meta-strip">
         <div>
@@ -30,50 +31,29 @@
             <div class="llm-meta-value mono">{{skillCount}} {{skillWord}}</div>
         </div>
         <div>
-            <div class="llm-meta-label">Skills archive API</div>
-            <div class="llm-meta-value mono-small">{{address}}/api/skills.tar.gz</div>
+            <div class="llm-meta-label">Well-known skills index</div>
+            <div class="llm-meta-value mono-small"><a href="/.well-known/agent-skills/index.json">{{wellKnownIndexUrl}}</a></div>
         </div>
         <div>
             <div class="llm-meta-label">MCP endpoint</div>
             <div class="llm-meta-value mono-small">{{mcpUrl}}</div>
         </div>
         <div>
-            <div class="llm-meta-label">Authentication</div>
+            <div class="llm-meta-label">MCP &amp; CLI auth</div>
             <div class="llm-meta-value mono-small">~/.config/packrat/credentials.env (<a href="/account/keys">API keys</a>)</div>
         </div>
     </div>
 </div>
-
-<section class="panel">
-    <div class="panel-header">
-        <h2>Store your API key once in ~/.config/packrat/credentials.env</h2>
-        <a class="button small" href="/account/keys/new">+ New API key</a>
-    </div>
-    <div class="panel-body">
-        <p class="note llm-panel-intro">
-            Keeping <code>PACKRAT_API_KEY</code> in an owner-only file lets you copy and run the skill-install, MCP, and
-            <code>packrat</code> CLI commands below directly without editing placeholders or putting secrets into your
-            shell history:
-        </p>
-        <div class="install-box llm-snippet-box">
-            <div class="install-box-main">
-                <div class="install-box-caption">One-time workstation setup (replace pr_… with your read-only API key)</div>
-                <pre id="llm-snippet-credentials">{{credentialsFileSnippet}}</pre>
-            </div>
-            <button type="button" class="install-copy-btn" data-copy="llm-snippet-credentials">Copy</button>
-        </div>
-    </div>
-</section>
 
 <div class="section-head">
     <h2>1. Agent skills</h2>
     <span class="badge tag">{{skillCount}} {{skillWord}}</span>
 </div>
 <p class="note">
-    Skills are plain Markdown runbooks (<code>SKILL.md</code> plus progressive-disclosure <code>references/</code>)
-    stored on your workstation. Only each skill's short description sits in the model's prompt until you ask about
-    PackRat. Downloading them from this server guarantees the endpoints, CLI flags, and MCP tool docs match the build
-    this server runs.
+    PackRat publishes an Agent Skills Discovery v0.2.0 catalog at
+    <code>{{wellKnownIndexUrl}}</code> (and <code>/.well-known/skills/index.json</code>) with SHA-256-verified skill
+    archives matched to this server's exact build. Install or update them across your coding agents in one command with
+    <code>npx skills</code>—no API key required.
 </p>
 
 <div class="skill-card-list">
@@ -107,39 +87,59 @@
 
 <section class="panel">
     <div class="panel-header">
-        <h2>Install and symlink skills globally</h2>
-        <a class="button small" href="/llm-tools/skills.tar.gz">Download {{archiveFileName}}</a>
+        <h2>Install and update skills with npx skills</h2>
+        <a class="button small" href="/.well-known/agent-skills/index.json">View index.json</a>
     </div>
     <div class="panel-body">
         <p class="note llm-panel-intro">
-            Unpack the skills into <code>~/.agents/skills</code>—either straight from the API or after clicking
-            <strong>Download skills (.tar.gz)</strong> above—then link them into Claude Code, Antigravity, and Kimi Code
-            with the commands below:
+            <code>npx skills</code> discovers every skill published by this server, verifies its SHA-256 archive digest,
+            installs into <code>~/.agents/skills</code>, and links into your detected coding agents (Claude Code,
+            Antigravity, Kimi Code, Cursor, Codex, and others):
         </p>
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Option A — Download and unpack with curl (re-run anytime after server upgrades)</div>
-                <pre id="llm-snippet-curl">{{curlInstallSnippet}}</pre>
+                <div class="install-box-caption">Recommended — Install all PackRat skills globally across detected agents</div>
+                <pre id="llm-snippet-npx-install">{{npxSkillsInstallSnippet}}</pre>
             </div>
-            <button type="button" class="install-copy-btn" data-copy="llm-snippet-curl">Copy</button>
+            <button type="button" class="install-copy-btn" data-copy="llm-snippet-npx-install">Copy</button>
         </div>
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Option B — Unpack the browser download</div>
-                <pre id="llm-snippet-tar">{{tarExtractSnippet}}</pre>
+                <div class="install-box-caption">Interactive picker &amp; one-command updates after server upgrades</div>
+                <pre id="llm-snippet-npx-interactive">{{npxSkillsInteractiveSnippet}}</pre>
             </div>
-            <button type="button" class="install-copy-btn" data-copy="llm-snippet-tar">Copy</button>
+            <button type="button" class="install-copy-btn" data-copy="llm-snippet-npx-interactive">Copy</button>
         </div>
 
-        <div class="install-box llm-snippet-box">
-            <div class="install-box-main">
-                <div class="install-box-caption">Symlink into Claude Code, Antigravity, and Kimi Code</div>
-                <pre id="llm-snippet-symlink">{{symlinkSnippet}}</pre>
+        <details>
+            <summary class="mono-small muted">Offline / air-gapped fallback: download {{archiveFileName}} directly with curl or browser</summary>
+
+            <div class="install-box llm-snippet-box">
+                <div class="install-box-main">
+                    <div class="install-box-caption">Fallback A — Download and unpack with curl</div>
+                    <pre id="llm-snippet-curl">{{curlInstallSnippet}}</pre>
+                </div>
+                <button type="button" class="install-copy-btn" data-copy="llm-snippet-curl">Copy</button>
             </div>
-            <button type="button" class="install-copy-btn" data-copy="llm-snippet-symlink">Copy</button>
-        </div>
+
+            <div class="install-box llm-snippet-box">
+                <div class="install-box-main">
+                    <div class="install-box-caption">Fallback B — Unpack browser download (<a href="/llm-tools/skills.tar.gz">{{archiveFileName}}</a>)</div>
+                    <pre id="llm-snippet-tar">{{tarExtractSnippet}}</pre>
+                </div>
+                <button type="button" class="install-copy-btn" data-copy="llm-snippet-tar">Copy</button>
+            </div>
+
+            <div class="install-box llm-snippet-box">
+                <div class="install-box-main">
+                    <div class="install-box-caption">Manual symlinks for Claude Code, Antigravity, and Kimi Code</div>
+                    <pre id="llm-snippet-symlink">{{symlinkSnippet}}</pre>
+                </div>
+                <button type="button" class="install-copy-btn" data-copy="llm-snippet-symlink">Copy</button>
+            </div>
+        </details>
     </div>
 </section>
 
@@ -153,6 +153,27 @@
     <strong>read-only ceiling</strong>) created on <a href="/account/keys">API keys</a>, so connected coding agents can
     inspect repositories, package versions, checksums, dependencies, and build provenance without publishing permissions.
 </p>
+
+<section class="panel">
+    <div class="panel-header">
+        <h2>Store your API key once in ~/.config/packrat/credentials.env</h2>
+        <a class="button small" href="/account/keys/new">+ New API key</a>
+    </div>
+    <div class="panel-body">
+        <p class="note llm-panel-intro">
+            Keeping <code>PACKRAT_API_KEY</code> in an owner-only file lets you copy and run the MCP and
+            <code>packrat</code> CLI commands below directly without editing placeholders or putting secrets into your
+            shell history:
+        </p>
+        <div class="install-box llm-snippet-box">
+            <div class="install-box-main">
+                <div class="install-box-caption">One-time workstation setup (replace pr_… with your read-only API key)</div>
+                <pre id="llm-snippet-credentials">{{credentialsFileSnippet}}</pre>
+            </div>
+            <button type="button" class="install-copy-btn" data-copy="llm-snippet-credentials">Copy</button>
+        </div>
+    </div>
+</section>
 
 <section class="panel">
     <div class="panel-header">

@@ -7,15 +7,16 @@ description: >-
   DATABASE_URL), auth CLI account recovery,
   local and OIDC sign-in, RBAC roles, permission rules, OIDC group mappings,
   service accounts, and API keys (with optional read-only ceiling), Maven
-  repository management and safe release deletion, audit log monitoring, skills
-  archive API, and the Streamable HTTP MCP endpoint (/mcp). Use whenever the
-  user asks about running, operating, securing, debugging, or integrating LLMs
-  with a PackRat server.
+  repository management and safe release deletion, audit log monitoring, public
+  Agent Skills Discovery endpoints (/.well-known/agent-skills/index.json for
+  npx skills) and skills archive API, and the Streamable HTTP MCP endpoint (/mcp).
+  Use whenever the user asks about running, operating, securing, debugging, or
+  integrating LLMs with a PackRat server.
 ---
 
 # PackRat Server Administration & Operations (`packrat-server`)
 
-PackRat (`@quantgebra/packrat-server`) is a self-hosted artifact repository built on Express 5 with a server-rendered Mustache Web UI, native package-manager wire protocols (Maven, npm, NuGet, PyPI, OCI, Generic Artifacts), a JSON skills archive API (`/api/skills*`), and a stateless Streamable HTTP MCP endpoint (`/mcp`).
+PackRat (`@quantgebra/packrat-server`) is a self-hosted artifact repository built on Express 5 with a server-rendered Mustache Web UI, native package-manager wire protocols (Maven, npm, NuGet, PyPI, OCI, Generic Artifacts), public Agent Skills Discovery v0.2.0 endpoints (`/.well-known/agent-skills/*` and `/.well-known/skills/*`, plus `/api/skills*` fallback), and a stateless Streamable HTTP MCP endpoint (`/mcp`).
 
 Artifact and staging blobs always live on disk under `PACKRAT_DATA_ROOT` (`/data` in Docker), while metadata, accounts, sessions, keys, transactions, download counters, and audit events live in SQLite (`<dataRoot>/packrat.db` by default) or Postgres (`DATABASE_URL=postgres://...`).
 
@@ -61,7 +62,7 @@ pnpm --filter @quantgebra/packrat-server start
 
 ## 2. First Boot, Account Recovery (`auth` CLI) & Access Control
 
-Authentication is **always enforced** on PackRat (except `GET /health`, `GET /api/features`, and sign-in/invite routes).
+Authentication is **always enforced** on PackRat (except `GET /health`, `GET /api/features`, public `GET /.well-known/agent-skills/*` and `/.well-known/skills/*` discovery routes, and sign-in/invite routes).
 
 1. **First boot**:
    - When the database has zero user accounts, PackRat automatically creates local user `admin` in the `administrators` role and prints a **one-time password setup URL** (`/invite/<token>`) to stdout.
@@ -81,26 +82,22 @@ Authentication is **always enforced** on PackRat (except `GET /health`, `GET /ap
 
 ---
 
-## 3. Downloading Version-Matched Skills & Connecting MCP
+## 3. Installing Version-Matched Skills & Connecting MCP
 
-Every running PackRat server serves its own version-matched agent skills archive and a stateless Streamable HTTP MCP endpoint (documented interactively in the Web UI under **Integrate -> LLM tools** at `/llm-tools`):
+Every running PackRat server publishes a public Agent Skills Discovery v0.2.0 index (`/.well-known/agent-skills/index.json` and `/.well-known/skills/index.json`), an offline `.tar.gz` fallback (`/api/skills.tar.gz` and `/llm-tools/skills.tar.gz`), and a stateless Streamable HTTP MCP endpoint (documented interactively in the Web UI under **Integrate -> LLM tools** at `/llm-tools`):
 
 ```bash
-# Store your API key once in ~/.config/packrat/credentials.env (mode 600):
-#   PACKRAT_API_KEY=pr_...
-# Download and unpack packrat-packages and packrat-server into ~/.agents/skills:
-mkdir -p ~/.agents/skills ~/.claude/skills ~/.gemini/config/skills ~/.kimi-code/skills
-(
-  . ~/.config/packrat/credentials.env
-  curl -fsSL -H "Authorization: Bearer ${PACKRAT_API_KEY:?Set PACKRAT_API_KEY in ~/.config/packrat/credentials.env}" \
-    https://packrat.example/api/skills.tar.gz
-) | tar -xz -C ~/.agents/skills
-for skill in packrat-packages packrat-server; do
-  ln -sfn ~/.agents/skills/"$skill" ~/.claude/skills/"$skill"
-  ln -sfn ~/.agents/skills/"$skill" ~/.gemini/config/skills/"$skill"
-  ln -sfn ~/.agents/skills/"$skill" ~/.kimi-code/skills/"$skill"
-done
+# Install all shipped PackRat skills globally across detected coding agents:
+npx skills add https://packrat.example -g --skill '*' -y
+
+# Or choose specific agents / skills interactively:
+npx skills add https://packrat.example -g
+
+# Refresh installed skills anytime after PackRat upgrades:
+npx skills update -g
 ```
+
+*(Offline / `curl` fallback when `npx` or public registry access is unavailable: store `PACKRAT_API_KEY=pr_...` in `~/.config/packrat/credentials.env` with mode `600`, then run `(. ~/.config/packrat/credentials.env && curl -fsSL -H "Authorization: Bearer ${PACKRAT_API_KEY:?}" https://packrat.example/api/skills.tar.gz) | tar -xz -C ~/.agents/skills` and symlink `~/.agents/skills/{packrat-packages,packrat-server}` into your agent skill folders.)*
 
 - **MCP Endpoint**: `https://packrat.example/mcp` (Streamable HTTP transport, authenticated with `Authorization: Bearer pr_...`, exposing read-only catalog, version, file/checksum, metadata, and transaction provenance tools).
 
@@ -109,4 +106,4 @@ done
 ## Progressive References (Read for Details)
 
 - **[Administration & Troubleshooting Guide](./references/admin-and-troubleshooting.md)** — Reverse-proxy setup, OIDC providers (`/admin/auth`), RBAC publish roles, custom permission rules & group mappings (`/admin/roles`), users & service accounts (`/admin/users`), API keys (`/account/keys`), creating Maven repositories & deleting unused Maven releases, `/monitoring` audit log diagnosis, and background transaction/blob cleanup.
-- **[HTTP API & MCP Integration Reference](./references/api-and-mcp.md)** — Server endpoints (`/health`, `/api/skills`, `/api/skills.tar.gz`, `/mcp`), complete catalog of every MCP tool and its input schema, and ready-to-paste client configs for Claude Code, Antigravity, and Kimi Code.
+- **[HTTP API & MCP Integration Reference](./references/api-and-mcp.md)** — Server endpoints (`/health`, `/.well-known/agent-skills/*`, `/api/skills`, `/api/skills.tar.gz`, `/mcp`), complete catalog of every MCP tool and its input schema, and ready-to-paste client configs for Claude Code, Antigravity, and Kimi Code.
