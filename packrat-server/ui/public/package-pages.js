@@ -315,83 +315,41 @@ export class PackageBrowserPage {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // wire OIDC provider presets and live callback / sign-in URI previews on /admin/auth/providers/new and edit.
+    // wire OIDC provider presets and live callback URI preview on /admin/auth/providers/new and edit.
     /** @returns {void} */
     #wireOidcWorkbench() {
         /** @type {HTMLInputElement | null} */
         const slugInput = document.querySelector("#provider-name");
         /** @type {HTMLElement | null} */
         const callbackCode = document.querySelector("[data-callback-preview]");
-        /** @type {HTMLElement | null} */
-        const loginCode = document.querySelector("[data-login-preview]");
         if (slugInput && callbackCode) {
             const origin = callbackCode.dataset.origin || window.location.origin;
             slugInput.addEventListener("input", () => {
-                const slug = slugInput.value.trim() || "<name>";
+                const slug = slugInput.value.trim() || "<id>";
                 callbackCode.textContent = `${origin}/auth/oidc/${slug}/callback`;
-                if (loginCode) {
-                    loginCode.textContent = `${origin}/auth/oidc/${slug}/login`;
-                }
             });
         }
-
-        /**
-         * Build a structured checklist row (.check-icon + span) turning backtick-delimited tokens into <code> nodes.
-         * @param {string} itemText
-         * @returns {HTMLDivElement}
-         */
-        const buildChecklistItem = (itemText) => {
-            const row = document.createElement("div");
-            row.className = "perm-line";
-            const icon = document.createElement("span");
-            icon.className = "check-icon";
-            icon.setAttribute("aria-hidden", "true");
-            icon.textContent = "✓";
-            const body = document.createElement("span");
-            const segments = itemText.split("`");
-            segments.forEach((segment, index) => {
-                if (index % 2 === 1) {
-                    const codeEl = document.createElement("code");
-                    codeEl.textContent = segment;
-                    body.append(codeEl);
-                }
-                else if (segment !== "") {
-                    body.append(document.createTextNode(segment));
-                }
-            });
-            row.append(icon, body);
-            return row;
-        };
 
         const presets = {
             authentik: {
                 slug: "authentik",
-                label: "Authentik SSO",
+                label: "Authentik",
                 issuerPlaceholder: "https://auth.example.com/application/o/packrat/",
                 scopes: "openid profile email",
                 groupsClaim: "groups",
                 logout: "standard",
                 authorizeParameters: "",
-                title: "Authentik setup checklist",
-                items: [
-                    "Create an OAuth2/OpenID Provider with Client Type set to Confidential.",
-                    "Leave the JWE Encryption Key blank — PackRat verifies signed JWT ID tokens.",
-                    "Default scopes (`openid profile email`) automatically include Authentik group memberships.",
-                ],
+                hint: "Use a Confidential OAuth2/OpenID provider with JWE encryption left blank",
             },
             keycloak: {
                 slug: "keycloak",
-                label: "Keycloak SSO",
+                label: "Keycloak",
                 issuerPlaceholder: "https://sso.example.com/realms/engineering",
                 scopes: "openid profile email",
                 groupsClaim: "groups",
                 logout: "standard",
                 authorizeParameters: "",
-                title: "Keycloak setup checklist",
-                items: [
-                    "Enable Client authentication and Standard flow on the Keycloak client.",
-                    "Add a Group Membership or Realm Roles mapper to the ID token (use `groups` or `realm_access.roles`).",
-                ],
+                hint: "Enable Client authentication + Standard flow and add a groups ID-token mapper",
             },
             auth0: {
                 slug: "auth0",
@@ -401,12 +359,7 @@ export class PackageBrowserPage {
                 groupsClaim: "https://packrat.example.com/roles",
                 logout: "auth0",
                 authorizeParameters: `audience=${window.location.origin}`,
-                title: "Auth0 setup checklist",
-                items: [
-                    "Create a Regular Web Application and paste the Redirect URI above.",
-                    "Add a Post-Login Action setting a custom array claim on `api.idToken` matching the Groups claim path.",
-                    `Add \`${window.location.origin}/auth/login\` to Allowed Logout URLs.`,
-                ],
+                hint: "Regular Web Application; emit your custom roles array claim on api.idToken",
             },
             entra: {
                 slug: "entra",
@@ -416,11 +369,7 @@ export class PackageBrowserPage {
                 groupsClaim: "groups",
                 logout: "standard",
                 authorizeParameters: "",
-                title: "Microsoft Entra ID setup checklist",
-                items: [
-                    "Register a Web platform Redirect URI matching the callback URL above.",
-                    "Enable Group claims or App Roles under Token Configuration in Entra ID.",
-                ],
+                hint: "Register a Web redirect URI and enable Group claims under Token Configuration",
             },
             custom: {
                 slug: "",
@@ -430,12 +379,7 @@ export class PackageBrowserPage {
                 groupsClaim: "groups",
                 logout: "none",
                 authorizeParameters: "",
-                title: "OpenID Connect requirements",
-                items: [
-                    "Provider must publish `<issuer>/.well-known/openid-configuration`.",
-                    "Confidential client with Authorization Code flow + PKCE enabled.",
-                    "Signed JWT ID tokens (leave JWE ID-token encryption disabled).",
-                ],
+                hint: "Prefills defaults for common identity providers",
             },
         };
 
@@ -464,8 +408,7 @@ export class PackageBrowserPage {
                 const logoutSelect = document.querySelector("#provider-logout");
                 /** @type {HTMLTextAreaElement | null} */
                 const paramsArea = document.querySelector("#provider-parameters");
-                const guideTitle = document.querySelector("[data-preset-title]");
-                const guideList = document.querySelector("[data-preset-list]");
+                const presetHint = document.querySelector("[data-preset-hint]");
 
                 if (slugInput && !slugInput.readOnly && preset.slug !== "") {
                     slugInput.value = preset.slug;
@@ -489,11 +432,8 @@ export class PackageBrowserPage {
                 if (paramsArea && preset.authorizeParameters !== "" && paramsArea.value.trim() === "") {
                     paramsArea.value = preset.authorizeParameters;
                 }
-                if (guideTitle) {
-                    guideTitle.textContent = preset.title;
-                }
-                if (guideList) {
-                    guideList.replaceChildren(...preset.items.map((itemText) => buildChecklistItem(itemText)));
+                if (presetHint) {
+                    presetHint.textContent = preset.hint;
                 }
             });
         }

@@ -1,274 +1,164 @@
 <div class="page-head">
     <div>
-        <h1>
-            {{heading}}
-            {{^isNew}}<code>{{name}}</code>{{/isNew}}
-        </h1>
-        <p class="subtitle">
-            Connect an OpenID Connect identity provider using Authorization Code + PKCE. PackRat discovers endpoints
-            automatically from <code>&lt;issuer&gt;/.well-known/openid-configuration</code>.
-        </p>
-    </div>
-    <div class="page-actions">
-        <a class="button" href="/admin/roles">Roles &amp; group mappings</a>
-        <a class="button" href="{{basePath}}">&larr; Back to Authentication</a>
+        <h1>{{heading}}</h1>
     </div>
 </div>
 
 {{#error}}<p class="package-error" role="alert">{{.}}</p>{{/error}}
 
-<div class="workbench-grid" data-oidc-workbench>
-    <section class="panel workbench-panel">
-        <div class="panel-header">
-            <h2>Provider configuration</h2>
-            {{^isNew}}
-            {{#isSecretPresent}}<span class="badge success">client secret stored</span>{{/isSecretPresent}}
-            {{^isSecretPresent}}<span class="badge failure">missing client secret</span>{{/isSecretPresent}}
-            {{/isNew}}
-        </div>
-        <div class="panel-body">
-            <form method="post" action="{{action}}" class="form-stack" autocomplete="off">
-                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+<section class="panel form-panel-wide" data-oidc-workbench>
+    <div class="panel-body">
+        <form method="post" action="{{action}}" class="form-stack" autocomplete="off">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
 
+            {{#isNew}}
+            <div class="form-field">
+                <div class="form-field-head">
+                    <label>Preset</label>
+                    <span class="form-field-note" data-preset-hint>Prefills defaults for common identity providers</span>
+                </div>
+                <div class="pill-group">
+                    <button type="button" class="option-pill" data-oidc-preset="authentik">Authentik</button>
+                    <button type="button" class="option-pill" data-oidc-preset="keycloak">Keycloak</button>
+                    <button type="button" class="option-pill" data-oidc-preset="auth0">Auth0</button>
+                    <button type="button" class="option-pill" data-oidc-preset="entra">Microsoft Entra ID</button>
+                    <button type="button" class="option-pill active" data-oidc-preset="custom">Custom OIDC</button>
+                </div>
+            </div>
+            {{/isNew}}
+
+            <div class="form-grid-2">
                 {{#isNew}}
-                <div class="form-section">
-                    <div class="form-field">
-                        <label>Quick-fill identity provider preset</label>
-                        <div class="pill-group">
-                            <button type="button" class="option-pill" data-oidc-preset="authentik">Authentik</button>
-                            <button type="button" class="option-pill" data-oidc-preset="keycloak">Keycloak</button>
-                            <button type="button" class="option-pill" data-oidc-preset="auth0">Auth0</button>
-                            <button type="button" class="option-pill" data-oidc-preset="entra">Microsoft Entra ID</button>
-                            <button type="button" class="option-pill active" data-oidc-preset="custom">Custom OIDC</button>
-                        </div>
-                        <div class="form-hint">Prefills standard scopes, group claim paths, and sign-out behavior for common providers.</div>
+                <div class="form-field">
+                    <label for="provider-name">Provider ID</label>
+                    <input id="provider-name" class="input-mono" name="name" value="{{name}}" required autofocus pattern="[a-z0-9][a-z0-9-]*" placeholder="authentik">
+                </div>
+                {{/isNew}}
+                {{^isNew}}
+                <div class="form-field">
+                    <div class="form-field-head">
+                        <label for="provider-name">Provider ID</label>
+                        <span class="form-field-note">Fixed after creation</span>
                     </div>
+                    <input id="provider-name" class="input-mono" value="{{name}}" readonly>
                 </div>
                 {{/isNew}}
 
-                <div class="form-section">
-                    <p class="form-section-title">Identity &amp; sign-in button</p>
-                    <div class="form-grid-2">
-                        {{#isNew}}
-                        <div class="form-field">
-                            <label for="provider-name">Provider slug</label>
-                            <input id="provider-name" class="input-mono" name="name" value="{{name}}" required autofocus pattern="[a-z0-9][a-z0-9-]*" placeholder="authentik">
-                            <div class="form-hint">Lowercase letters, digits, and dashes. Used in the callback URL.</div>
-                        </div>
-                        {{/isNew}}
-                        {{^isNew}}
-                        <div class="form-field">
-                            <div class="form-field-head">
-                                <label for="provider-name">Provider slug</label>
-                                <span class="badge tag">immutable</span>
-                            </div>
-                            <input id="provider-name" class="input-mono" value="{{name}}" readonly>
-                            <div class="form-hint">Fixed identifier used in the callback URI and group mappings.</div>
-                        </div>
-                        {{/isNew}}
+                <div class="form-field">
+                    <label for="provider-label">Sign-in button label</label>
+                    <input id="provider-label" name="label" value="{{label}}" required placeholder="Authentik">
+                </div>
+            </div>
 
+            <div class="form-field">
+                <div class="form-field-head">
+                    <label>Redirect / Callback URI</label>
+                    <span class="form-field-note">Register this exact URL in your identity provider</span>
+                </div>
+                <div class="copy-box copy-box-full">
+                    <code id="callback-uri-preview" data-callback-preview data-origin="{{address}}">{{address}}/auth/oidc/{{#isNew}}&lt;id&gt;{{/isNew}}{{^isNew}}{{name}}{{/isNew}}/callback</code>
+                    <button type="button" class="button small" data-copy="callback-uri-preview">Copy</button>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <div class="form-field-head">
+                    <label for="provider-issuer">Issuer URL</label>
+                    <span class="form-field-note">Endpoints discovered from <code>/.well-known/openid-configuration</code></span>
+                </div>
+                <input id="provider-issuer" class="input-mono" name="issuer" value="{{issuer}}" required type="url" placeholder="https://auth.example.com/application/o/packrat/">
+            </div>
+
+            <div class="form-field">
+                <label for="provider-client-id">Client ID</label>
+                <input id="provider-client-id" class="input-mono" name="clientId" value="{{clientId}}" required spellcheck="false">
+            </div>
+
+            <div class="form-field">
+                <div class="form-field-head">
+                    <label for="provider-secret">Client secret</label>
+                    {{^isNew}}{{#isSecretPresent}}<span class="form-field-note">Leave blank to keep existing secret</span>{{/isSecretPresent}}{{/isNew}}
+                </div>
+                <input
+                    id="provider-secret"
+                    name="secret"
+                    type="password"
+                    value=""
+                    autocomplete="new-password"
+                    {{#isNew}}required placeholder="Paste client secret"{{/isNew}}
+                    {{^isNew}}placeholder="{{#isSecretPresent}}••••••••••••••••••••••••{{/isSecretPresent}}{{^isSecretPresent}}Paste client secret{{/isSecretPresent}}"{{/isNew}}
+                >
+            </div>
+
+            <div class="form-grid-2">
+                <div class="form-field">
+                    <label for="provider-scopes">Scopes</label>
+                    <input id="provider-scopes" class="input-mono" name="scopes" value="{{scopes}}" spellcheck="false">
+                </div>
+                <div class="form-field">
+                    <div class="form-field-head">
+                        <label for="provider-groups-claim">Groups claim</label>
+                        <span class="form-field-note">e.g. <code>groups</code></span>
+                    </div>
+                    <input id="provider-groups-claim" class="input-mono" name="groupsClaim" value="{{groupsClaim}}" spellcheck="false">
+                </div>
+            </div>
+
+            <details class="form-disclosure"{{#shouldOpenAdvanced}} open{{/shouldOpenAdvanced}}>
+                <summary>
+                    <span class="form-disclosure-title">
+                        <span class="form-disclosure-chevron" aria-hidden="true">&#9656;</span>
+                        <span>Advanced settings</span>
+                    </span>
+                    <span class="form-field-note">Identity claims, sign-out &amp; extra parameters</span>
+                </summary>
+                <div class="form-disclosure-body">
+                    <div class="form-grid-3">
                         <div class="form-field">
-                            <label for="provider-label">Sign-in button label</label>
-                            <input id="provider-label" name="label" value="{{label}}" required placeholder="Authentik SSO">
-                            <div class="form-hint">Displayed as &ldquo;Continue with &lt;label&gt;&rdquo; on <code>/auth/login</code>.</div>
+                            <label for="provider-username-claim">Username claim</label>
+                            <input id="provider-username-claim" class="input-mono" name="usernameClaim" value="{{usernameClaim}}" spellcheck="false">
+                        </div>
+                        <div class="form-field">
+                            <label for="provider-name-claim">Full name claim</label>
+                            <input id="provider-name-claim" class="input-mono" name="nameClaim" value="{{nameClaim}}" spellcheck="false">
+                        </div>
+                        <div class="form-field">
+                            <label for="provider-email-claim">Email claim</label>
+                            <input id="provider-email-claim" class="input-mono" name="emailClaim" value="{{emailClaim}}" spellcheck="false">
                         </div>
                     </div>
-                </div>
 
-                <div class="form-section">
-                    <p class="form-section-title">Discovery &amp; client credentials</p>
                     <div class="form-field">
-                        <label for="provider-issuer">Issuer URL</label>
-                        <input id="provider-issuer" class="input-mono" name="issuer" value="{{issuer}}" required type="url" placeholder="https://auth.example.com/application/o/packrat/">
-                        <div class="form-hint">Must match the exact <code>iss</code> field advertised in <code>/.well-known/openid-configuration</code>.</div>
+                        <label for="provider-logout">End provider session on sign-out</label>
+                        <select id="provider-logout" name="logout">
+                            <option value="none"{{#isLogoutNone}} selected{{/isLogoutNone}}>No &mdash; clear local PackRat session only</option>
+                            <option value="standard"{{#isLogoutStandard}} selected{{/isLogoutStandard}}>Yes &mdash; OIDC end_session_endpoint</option>
+                            <option value="auth0"{{#isLogoutAuth0}} selected{{/isLogoutAuth0}}>Yes &mdash; Auth0 /v2/logout endpoint</option>
+                        </select>
                     </div>
 
-                    <div class="form-grid-2">
-                        <div class="form-field">
-                            <label for="provider-client-id">Client ID</label>
-                            <input id="provider-client-id" class="input-mono" name="clientId" value="{{clientId}}" required spellcheck="false" placeholder="OAuth2 / OIDC client ID">
-                            <div class="form-hint">Public client identifier issued by your identity provider.</div>
-                        </div>
-                        <div class="form-field">
-                            <div class="form-field-head">
-                                <label for="provider-secret">Client secret</label>
-                                {{#isNew}}<span class="badge tag">required</span>{{/isNew}}
-                                {{^isNew}}{{#isSecretPresent}}<span class="badge success">stored</span>{{/isSecretPresent}}{{/isNew}}
-                            </div>
-                            <input
-                                id="provider-secret"
-                                name="secret"
-                                type="password"
-                                value=""
-                                autocomplete="new-password"
-                                {{#isNew}}required placeholder="Paste client secret"{{/isNew}}
-                                {{^isNew}}placeholder="{{#isSecretPresent}}•••••••••••• (leave empty to keep current){{/isSecretPresent}}{{^isSecretPresent}}Paste client secret{{/isSecretPresent}}"{{/isNew}}
-                            >
-                            <div class="form-hint">
-                                {{#isNew}}Stored server-side and never shown again.{{/isNew}}
-                                {{^isNew}}Leave empty to keep the stored secret, or enter a new one to rotate it.{{/isNew}}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="form-section">
-                    <p class="form-section-title">Scopes &amp; role claim</p>
-                    <div class="form-grid-2">
-                        <div class="form-field">
-                            <label for="provider-scopes">Requested scopes</label>
-                            <input id="provider-scopes" class="input-mono" name="scopes" value="{{scopes}}" spellcheck="false">
-                            <div class="form-hint">Space-separated OIDC scopes (must include <code>openid</code>).</div>
-                        </div>
-                        <div class="form-field">
-                            <label for="provider-groups-claim">Groups claim path</label>
-                            <input id="provider-groups-claim" class="input-mono" name="groupsClaim" value="{{groupsClaim}}" spellcheck="false">
-                            <div class="form-hint">ID token claim mapped to roles (e.g. <code>groups</code> or <code>realm_access.roles</code>).</div>
-                        </div>
-                    </div>
-                </div>
-
-                <details class="form-disclosure"{{#shouldOpenAdvanced}} open{{/shouldOpenAdvanced}}>
-                    <summary>
-                        <span class="form-disclosure-title">
-                            <span class="form-disclosure-chevron" aria-hidden="true">&#9656;</span>
-                            <span>Advanced identity claims, RP-initiated sign-out &amp; transport</span>
-                        </span>
-                        {{#hasAdvancedCustomizations}}<span class="badge info">customized</span>{{/hasAdvancedCustomizations}}
-                        {{^hasAdvancedCustomizations}}<span class="badge tag">optional</span>{{/hasAdvancedCustomizations}}
-                    </summary>
-                    <div class="form-disclosure-body">
-                        <div class="form-grid-2">
-                            <div class="form-field">
-                                <label for="provider-username-claim">Username claim</label>
-                                <input id="provider-username-claim" class="input-mono" name="usernameClaim" value="{{usernameClaim}}" spellcheck="false">
-                                <div class="form-hint">Account handle claim (default <code>preferred_username</code>).</div>
-                            </div>
-                            <div class="form-field">
-                                <label for="provider-name-claim">Display name claim</label>
-                                <input id="provider-name-claim" class="input-mono" name="nameClaim" value="{{nameClaim}}" spellcheck="false">
-                                <div class="form-hint">Human-readable name claim (default <code>name</code>).</div>
-                            </div>
-                        </div>
-
-                        <div class="form-grid-2">
-                            <div class="form-field">
-                                <label for="provider-email-claim">Email claim</label>
-                                <input id="provider-email-claim" class="input-mono" name="emailClaim" value="{{emailClaim}}" spellcheck="false">
-                                <div class="form-hint">Email address claim (default <code>email</code>).</div>
-                            </div>
-                            <div class="form-field">
-                                <label for="provider-logout">End provider session on sign-out</label>
-                                <select id="provider-logout" name="logout">
-                                    <option value="none"{{#isLogoutNone}} selected{{/isLogoutNone}}>No &mdash; clear local PackRat session only</option>
-                                    <option value="standard"{{#isLogoutStandard}} selected{{/isLogoutStandard}}>Yes &mdash; OIDC end_session_endpoint</option>
-                                    <option value="auth0"{{#isLogoutAuth0}} selected{{/isLogoutAuth0}}>Yes &mdash; Auth0 /v2/logout endpoint</option>
-                                </select>
-                                <div class="form-hint">Controls whether signing out redirects to the IdP logout endpoint.</div>
-                            </div>
-                        </div>
-
-                        <div class="form-field">
+                    <div class="form-field">
+                        <div class="form-field-head">
                             <label for="provider-parameters">Extra authorization query parameters</label>
-                            <textarea id="provider-parameters" class="input-mono" name="authorizeParameters" rows="3" spellcheck="false" placeholder="audience=https://packrat.example.com">{{authorizeParameters}}</textarea>
-                            <div class="form-hint">Optional <code>name=value</code> parameters appended to the authorization redirect (one per line).</div>
+                            <span class="form-field-note">One <code>name=value</code> per line</span>
                         </div>
-
-                        <label class="form-checkbox-card">
-                            <input type="checkbox" name="isInsecureHttpAllowed"{{#isInsecureHttpAllowed}} checked{{/isInsecureHttpAllowed}}>
-                            <span class="form-checkbox-copy">
-                                <span class="form-checkbox-title">Allow plain HTTP discovery and token URLs</span>
-                                <span class="form-hint">For local loopback OIDC testing only. Leave unchecked for all production identity providers.</span>
-                            </span>
-                        </label>
+                        <textarea id="provider-parameters" class="input-mono" name="authorizeParameters" rows="2" spellcheck="false" placeholder="audience=https://packrat.example.com">{{authorizeParameters}}</textarea>
                     </div>
-                </details>
 
-                <div class="form-actions">
+                    <label class="form-checkbox-line">
+                        <input type="checkbox" name="isInsecureHttpAllowed"{{#isInsecureHttpAllowed}} checked{{/isInsecureHttpAllowed}}>
+                        <span>Allow plain HTTP discovery and token URLs (local loopback testing only)</span>
+                    </label>
+                </div>
+            </details>
+
+            <div class="form-actions form-actions-between">
+                <div class="form-actions-primary">
                     <button class="primary" type="submit">{{#isNew}}Add provider{{/isNew}}{{^isNew}}Save changes{{/isNew}}</button>
                     <a class="button" href="{{basePath}}">Cancel</a>
                 </div>
-            </form>
-        </div>
-    </section>
-
-    <aside class="panel workbench-panel">
-        <div class="panel-header">
-            <h2>IdP setup &amp; endpoints</h2>
-            <span class="badge tag">PKCE + Nonce</span>
-        </div>
-        <div class="panel-body">
-            <div class="guide-step">
-                <div class="guide-step-head">
-                    <span class="badge tag">1</span>
-                    <span>Register Redirect / Callback URI in your IdP</span>
-                </div>
-                <div class="copy-box copy-box-full">
-                    <code id="callback-uri-preview" data-callback-preview data-origin="{{address}}">{{address}}/auth/oidc/{{#isNew}}&lt;name&gt;{{/isNew}}{{^isNew}}{{name}}{{/isNew}}/callback</code>
-                    <button type="button" class="button small" data-copy="callback-uri-preview">Copy</button>
-                </div>
-                <div class="guide-endpoint-label">Sign-in initiation URL</div>
-                <div class="copy-box copy-box-full">
-                    <code id="login-uri-preview" data-login-preview data-origin="{{address}}">{{address}}/auth/oidc/{{#isNew}}&lt;name&gt;{{/isNew}}{{^isNew}}{{name}}{{/isNew}}/login</code>
-                    <button type="button" class="button small" data-copy="login-uri-preview">Copy</button>
-                </div>
+                <a class="mono-small" href="/admin/roles">Manage role &amp; group mappings &rarr;</a>
             </div>
-
-            <div class="guide-step">
-                <div class="guide-step-head">
-                    <span class="badge tag">2</span>
-                    <span data-preset-title>OpenID Connect requirements</span>
-                </div>
-                <div class="perm-check-list" data-preset-list>
-                    <div class="perm-line">
-                        <span class="check-icon" aria-hidden="true">&check;</span>
-                        <span>Provider must publish <code>&lt;issuer&gt;/.well-known/openid-configuration</code>.</span>
-                    </div>
-                    <div class="perm-line">
-                        <span class="check-icon" aria-hidden="true">&check;</span>
-                        <span>Confidential client with Authorization Code flow + PKCE enabled.</span>
-                    </div>
-                    <div class="perm-line">
-                        <span class="check-icon" aria-hidden="true">&check;</span>
-                        <span>Signed JWT ID tokens (leave JWE ID-token encryption disabled).</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="guide-step">
-                <div class="guide-step-head">
-                    <span class="badge tag">3</span>
-                    <span>Group-to-role mappings</span>
-                </div>
-                {{^isNew}}
-                {{#hasProviderMappings}}
-                <div class="perm-check-list">
-                    {{#providerMappings}}
-                    <div class="trace-chain">
-                        <code>{{providerGroup}}</code>
-                        <span class="trace-arrow">&rarr;</span>
-                        <code>{{roleName}}</code>
-                    </div>
-                    {{/providerMappings}}
-                </div>
-                {{/hasProviderMappings}}
-                {{^hasProviderMappings}}
-                <p class="muted" style="margin:0; font-size:12.5px;">
-                    No groups from <code>{{name}}</code> are mapped to PackRat roles yet. Signed-in users receive
-                    baseline read access until mapped.
-                </p>
-                {{/hasProviderMappings}}
-                {{/isNew}}
-                {{#isNew}}
-                <p class="muted" style="margin:0; font-size:12.5px;">
-                    Users are provisioned automatically on first SSO login. After saving this provider, map IdP groups
-                    from your <code>groups</code> claim to PackRat publish or administrator roles.
-                </p>
-                {{/isNew}}
-                <div>
-                    <a class="button small" href="/admin/roles">Manage group mappings on Roles &rarr;</a>
-                </div>
-            </div>
-        </div>
-    </aside>
-</div>
+        </form>
+    </div>
+</section>

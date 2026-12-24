@@ -31,20 +31,6 @@ type OidcAdminMappingView = {
 };
 
 // =====================================================================================================================
-// one group-to-role mapping belonging to a single OIDC provider, shown on its edit page.
-type ProviderGroupMappingView = {
-    providerGroup: string;
-    roleName: string;
-};
-
-// =====================================================================================================================
-// preloaded provider state and group mappings read for the edit form.
-type LoadedProviderEditState = {
-    provider: ProviderView | undefined;
-    providerMappings: ProviderGroupMappingView[];
-};
-
-// =====================================================================================================================
 // view model for /admin/auth (and /auth/settings).
 type ProviderSettingsView = {
     basePath: string;
@@ -76,10 +62,7 @@ type ProviderFormView = ProviderInput & {
     isLogoutNone: boolean;
     isLogoutStandard: boolean;
     isLogoutAuth0: boolean;
-    hasAdvancedCustomizations: boolean;
     shouldOpenAdvanced: boolean;
-    providerMappings: ProviderGroupMappingView[];
-    hasProviderMappings: boolean;
     csrfToken: string;
 };
 
@@ -137,25 +120,6 @@ export class OidcProvidersController {
         const hasTransportOrLogoutCustomization: boolean =
             hasCustomLogout || hasExtraParameters || input.isInsecureHttpAllowed;
         const result: boolean = hasCustomIdentityClaims || hasTransportOrLogoutCustomization;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // collects all group-to-role mappings configured for one OIDC provider name, sorted by group and role.
-    private static mappingsForProvider(roles: RoleView[], providerName: string): ProviderGroupMappingView[] {
-        const rawMappings: ProviderGroupMappingView[] = roles.flatMap((role) =>
-            role.mappedFrom
-                .filter((mapping) => mapping.providerName === providerName)
-                .map((mapping) => ({
-                    providerGroup: mapping.providerGroup,
-                    roleName: role.name,
-                })),
-        );
-        const result: ProviderGroupMappingView[] = rawMappings.sort(
-            (left, right) =>
-                left.providerGroup.localeCompare(right.providerGroup)
-                || left.roleName.localeCompare(right.roleName),
-        );
         return result;
     }
 
@@ -261,7 +225,7 @@ export class OidcProvidersController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // GET /providers/new: render the two-column Add OIDC Provider workbench with presets.
+    // GET /providers/new: render the single-column Add OIDC Provider form with presets.
     private newProvider(req: Request, res: Response): void {
         this.renderProviderForm(
             req,
@@ -284,40 +248,33 @@ export class OidcProvidersController {
             true,
             null,
             false,
-            [],
             200,
         );
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // GET /providers/:name/edit: render the Edit OIDC Provider workbench with its active group mappings.
+    // GET /providers/:name/edit: render the single-column Edit OIDC Provider form.
     private async editProvider(req: Request, res: Response): Promise<void> {
         const name: string = routeParams.routeParam(req, "name");
         const origin: string = requestOrigin.originOf(req);
-        const loaded: LoadedProviderEditState = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+        const provider: ProviderView | undefined = await requestEntityManagers.entityManagerOf<EntityManager>(res)
             .transactional(
-                async (entityManager: EntityManager): Promise<LoadedProviderEditState> => {
+                async (entityManager: EntityManager): Promise<ProviderView | undefined> => {
                     const providers: ProviderView[] = await providerViewModule.listProviderViews(entityManager, origin);
-                    const roles: RoleView[] = await this.roleService.list(entityManager);
-                    const result: LoadedProviderEditState = {
-                        provider: providers.find((item) => item.name === name),
-                        providerMappings: OidcProvidersController.mappingsForProvider(roles, name),
-                    };
-                    return result;
+                    return providers.find((item) => item.name === name);
                 },
             );
-        if (loaded.provider !== undefined) {
+        if (provider !== undefined) {
             this.renderProviderForm(
                 req,
                 res,
                 {
-                    ...loaded.provider,
+                    ...provider,
                     secret: "",
                 },
                 false,
                 null,
-                loaded.provider.isSecretPresent,
-                loaded.providerMappings,
+                provider.isSecretPresent,
                 200,
             );
         }
@@ -341,27 +298,15 @@ export class OidcProvidersController {
         catch (error: unknown) {
             if (error instanceof AuthError) {
                 let isSecretPresent: boolean = false;
-                let providerMappings: ProviderGroupMappingView[] = [];
                 if (!isNew) {
-                    const origin: string = requestOrigin.originOf(req);
-                    const loaded: LoadedProviderEditState = await requestEntityManagers
+                    const existing: OidcProviderRecord | null = await requestEntityManagers
                         .entityManagerOf<EntityManager>(res)
-                        .transactional(async (entityManager: EntityManager): Promise<LoadedProviderEditState> => {
-                            const providers: ProviderView[] = await providerViewModule.listProviderViews(
-                                entityManager,
-                                origin,
-                            );
-                            const roles: RoleView[] = await this.roleService.list(entityManager);
-                            const result: LoadedProviderEditState = {
-                                provider: providers.find((item) => item.name === routeName),
-                                providerMappings: OidcProvidersController.mappingsForProvider(roles, routeName),
-                            };
-                            return result;
-                        });
-                    isSecretPresent = loaded.provider?.isSecretPresent ?? false;
-                    providerMappings = loaded.providerMappings;
+                        .transactional((entityManager: EntityManager) =>
+                            OidcProviderRecord.findByName(entityManager, routeName),
+                        );
+                    isSecretPresent = existing?.hasSecret() ?? false;
                 }
-                this.renderProviderForm(req, res, input, isNew, error.message, isSecretPresent, providerMappings, 400);
+                this.renderProviderForm(req, res, input, isNew, error.message, isSecretPresent, 400);
             }
             else {
                 next(error);
@@ -398,7 +343,7 @@ export class OidcProvidersController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // render the Add/Edit OIDC Provider workbench inside the shared shell.
+    // render the Add/Edit OIDC Provider form inside the shared shell.
     private renderProviderForm(
         req: Request,
         res: Response,
@@ -406,18 +351,23 @@ export class OidcProvidersController {
         isNew: boolean,
         error: string | null,
         isSecretPresent: boolean,
-        providerMappings: ProviderGroupMappingView[],
         status: number,
     ): void {
         const basePath: string = OidcProvidersController.basePathOf(req);
-        const heading: string = isNew ? "Add OIDC provider" : "Edit OIDC provider";
-        const breadcrumbLabel: string = isNew ? heading : `OIDC provider ${input.name}`;
-        const pageTitle: string = isNew ? heading : `${heading} (${input.name})`;
-        const action: string = isNew
-            ? `${basePath}/providers`
-            : `${basePath}/providers/${encodeURIComponent(input.name)}`;
-        const hasAdvancedCustomizations: boolean = OidcProvidersController.hasAdvancedCustomizations(input);
-        const shouldOpenAdvanced: boolean = error !== null || hasAdvancedCustomizations;
+        let heading: string;
+        let breadcrumbLabel: string;
+        let action: string;
+        if (isNew) {
+            heading = "Add OIDC provider";
+            breadcrumbLabel = "Add provider";
+            action = `${basePath}/providers`;
+        }
+        else {
+            heading = `Edit OIDC provider (${input.label || input.name})`;
+            breadcrumbLabel = input.name;
+            action = `${basePath}/providers/${encodeURIComponent(input.name)}`;
+        }
+        const shouldOpenAdvanced: boolean = error !== null || OidcProvidersController.hasAdvancedCustomizations(input);
         const content: string = this.formTemplate.render({
             ...input,
             secret: "",
@@ -431,14 +381,11 @@ export class OidcProvidersController {
             isLogoutNone: input.logout === "none",
             isLogoutStandard: input.logout === "standard",
             isLogoutAuth0: input.logout === "auth0",
-            hasAdvancedCustomizations,
             shouldOpenAdvanced,
-            providerMappings,
-            hasProviderMappings: providerMappings.length > 0,
             csrfToken: req.loginSession?.csrfToken ?? "",
         });
         res.status(status).type("html").send(this.pageRenderer.page({
-            title: pageTitle,
+            title: heading,
             content,
             actor: req.auth,
             current: {moduleName: "auth-settings"},
