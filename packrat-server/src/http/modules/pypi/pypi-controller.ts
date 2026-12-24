@@ -454,9 +454,21 @@ export class PypiController {
         }
         const withdrawnBy: string = req.auth!.label();
         await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-            (entityManager: EntityManager) => this.pypiUploadService.withdraw(entityManager, project, version, body.reason, withdrawnBy, new ExpressRequestFacts(req, res)),
+            (entityManager: EntityManager) => this.pypiUploadService.withdraw(entityManager, project, version, body.reason, withdrawnBy),
         );
-        if (req.path.startsWith("/pypi-ui/")) {
+        const isBrowserForm: boolean = req.path.startsWith("/pypi-ui/");
+        const statusCode: number = isBrowserForm ? 303 : 200;
+        this.auditService.record(
+            new ExpressRequestFacts(req, res),
+            {
+                action: "PYPI_RELEASE_WITHDRAWN",
+                resourceType: "pypi_release",
+                resourceId: `${project.normalizedName}/${version.value}`,
+                statusCode,
+                details: {reason: body.reason},
+            },
+        );
+        if (isBrowserForm) {
             res.redirect(303, `/pypi-ui/project/${project.normalizedName}`);
         }
         else {

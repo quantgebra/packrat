@@ -27,6 +27,9 @@
     <span>Pulls <strong>{{referenceDownloads}}</strong> this reference (<strong>{{totalDownloads}}</strong> total)</span>
 </div>
 
+{{#notice}}<p class="notice" role="status">{{notice}}</p>{{/notice}}
+{{#error}}<p class="package-warning" role="alert">{{error}}</p>{{/error}}
+
 {{#pullByTag}}
 <div class="install-box" style="margin-bottom:10px;">
     <div class="install-box-main">
@@ -119,5 +122,17 @@
             <div class="rail-row"><span class="rail-label">Manifests</span><span class="kv-val mono-small">{{manifestCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Credentials</span><span class="kv-val"><a href="/account/keys">API keys &rarr;</a></span></div>
         </div>
+        {{#deletion}}
+        <details class="danger-disclosure">
+            <summary>Delete OCI repository</summary>
+            <p class="package-muted" style="margin:8px 0 0;">Deletion marks this repository's tag, manifest, and blob references as deleted while leaving shared CAS blobs intact. Requires no recorded pulls.</p>
+            <div class="danger-actions">
+                <form method="post" action="{{deleteUrl}}" class="oci-delete" data-confirm="Delete OCI repository {{repositoryName}}? Its tags and manifests will no longer be available.">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <button class="button small danger" type="submit">Delete repository</button>
+                </form>
+            </div>
+        </details>
+        {{/deletion}}
     </aside>
 </div>

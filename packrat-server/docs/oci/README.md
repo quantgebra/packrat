@@ -50,10 +50,15 @@ declared sizes. A referrer's subject may name content that is not present locall
 - `PUT`, `HEAD` and `GET /v2/<name>/manifests/<reference>` publish and read manifests by tag or digest.
 - `GET /v2/<name>/referrers/<digest>` lists referring manifests, with optional `artifactType` filtering.
 - `GET /v2/<name>/tags/list?n=<count>&last=<tag>` lists tags in lexical order with pagination.
+- `DELETE /api/oci/repositories/<name>` (and `POST /oci-ui/repository/<encoded-name>/delete` for signed-in browser
+  administrators) soft-deletes an entire OCI repository when it has zero recorded pulls, marking its tag, manifest, and
+  blob pointer rows as deleted while leaving the underlying content-addressed blob files in `oci/blobs/` intact for any
+  other repositories sharing those digests. Authorized for browser administrators (with matching `Origin` / CSRF) or API
+  keys with publish permission on `/oci/main/<name>`.
 
 Upload sessions expire after 24 hours. Chunks are limited to 64 MiB and manifest documents to 4 MiB. SHA-256 digests
 are supported. OCI artifact `subject` references are validated and retained.
 
-This version has no manifest or blob deletion, garbage collection, distribution API `_catalog` endpoint, or upstream
-proxy caching. OCI uploads use their native resumable sessions rather than PackRat's generic
-transaction API.
+Per-manifest and per-blob `/v2` deletion (`DELETE /v2/<name>/manifests/<ref>` and `DELETE /v2/<name>/blobs/<digest>`),
+CAS garbage collection, the distribution API `_catalog` endpoint, and upstream proxy caching are not enabled. OCI
+uploads use their native resumable sessions rather than PackRat's generic transaction API.

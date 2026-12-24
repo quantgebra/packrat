@@ -219,6 +219,12 @@ describe("Python package HTTP", () => {
         const withdrawnPage: request.Response = await pypiHttpFixture.browser.get("/pypi-ui/project/packrat-sample").expect(200);
         expect(withdrawnPage.text).toContain("Every available version is withdrawn");
         await request(pypiHttpFixture.server.app).get(`/pypi/main/files/packrat-sample/1/${sample.fileName}`).auth("__token__", pypiHttpFixture.apiKey).expect(200);
+        await pypiHttpFixture.server.packRatServer.auditService.drain();
+        const auditLogs: request.Response = await admin
+            .get("/api/monitoring/logs")
+            .query({action: "PYPI_RELEASE_WITHDRAWN"})
+            .expect(200);
+        expect(auditLogs.body.items).toHaveLength(1);
     });
 
     it("can disable the entire Python feature without removing the other application routes", async () => {

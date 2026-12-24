@@ -121,7 +121,7 @@ export class PypiHttpModule implements HttpModule {
     // the whole Python router mounts before the access gate.
     createModuleRoutes(runtime: ModuleServices): ModuleRoutes {
         const pypiCatalog: PypiCatalog = new PypiCatalog(this.pypiModule.pypiRepository);
-        const pypiUploadService: PypiUploadService = new PypiUploadService(this.pypiModule.pypiRepository, runtime.auditService, PypiModule.mount);
+        const pypiUploadService: PypiUploadService = new PypiUploadService(this.pypiModule.pypiRepository, PypiModule.mount);
         const pypiController: PypiController = new PypiController(
             runtime.entityManager,
             this.pypiModule.pypiRepository,

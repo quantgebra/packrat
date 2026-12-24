@@ -33,7 +33,7 @@ Administrators configure OpenID Connect providers on **Admin -> Authentication**
 
 ---
 
-## 4. Maven Repositories & Safe Release Deletion
+## 4. Maven Repositories & Safe Maven / OCI Deletion
 
 - **Multiple Maven repositories**:
   - Every new PackRat server starts with `/maven/releases`.
@@ -43,6 +43,9 @@ Administrators configure OpenID Connect providers on **Admin -> Authentication**
     1. Its recorded download count is `0`, **and**
     2. No other published release in the same Maven repository declares it as a POM dependency.
   - If deletion is refused in the UI, inspect the release's download count and same-repository POM dependents.
+- **Soft-deleting unused OCI repositories**:
+  - Administrators (via the **Delete OCI repository** disclosure on `/oci-ui/repository/<encoded-name>`) or API keys with publish permission on `/oci/main/<name>` (via `DELETE /api/oci/repositories/<name>`) can delete an entire OCI repository **only when its recorded pull count is `0`**.
+  - Deletion marks the repository's `oci_tags`, `oci_manifests`, and `oci_blobs` pointer rows with `deletedAt` without deleting the content-addressed blob files in `oci/blobs/`, so other OCI repositories pointing to the same shared layer or manifest digests continue serving normally. Re-pushing to the deleted repository name later revives its pointers cleanly.
 
 ---
 
@@ -57,6 +60,7 @@ Open **Admin -> Monitoring** (`/monitoring`) to filter recorded audit events by 
 | `400 snapshots_not_supported` | Maven build attempted to deploy a `-SNAPSHOT` version. Strip `-SNAPSHOT` before deploying to PackRat. |
 | `400 invalid_checksum` / `checksum_mismatch` on transaction commit | A staged checksum sidecar (`.sha1`, `.md5`, `.sha256`, `.sha512`) or `buildinfo.json` hash disagreed with the uploaded file bytes. Fix/re-stage the file or cancel the transaction. |
 | `409 version_exists` / `publication_conflict` | That exact package version is already committed. Bump the version number; sealed versions are never overwritten. |
+| `409 oci_repository_has_downloads` | An OCI repository with recorded pulls cannot be deleted (`DELETE /api/oci/repositories/<name>` or `/oci-ui`). |
 | `410 transaction_expired` | Open transactions expire 24 hours after `POST /transactions`. Start a fresh transaction and re-upload. |
 
 ---

@@ -4,8 +4,14 @@ import * as express from "express";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
-import type {AuthController} from "@/http/auth/auth-controller";
+import type {AuditService} from "@/core/audit/audit-service";
+import type {Actor} from "@/core/auth/actor";
+import type {AuthorizationPolicy} from "@/core/auth/authorization-policy";
 import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads} from "@/core/stats/download-stats";
+import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
+import type {AuthController} from "@/http/auth/auth-controller";
+import {OciDeletionService} from "@/modules/oci/oci-deletion-service";
+import type {OciDeletionReport} from "@/modules/oci/oci-deletion-service";
 import {OciModule} from "@/modules/oci/oci-module";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
@@ -45,6 +51,8 @@ type OciIndexView = {
     repositoryWord: string;
     sortOptions: OciSortOptionView[];
     repositories: OciRepositoryRowView[];
+    notice: string | null;
+    error: string | null;
 };
 
 // =====================================================================================================================
@@ -96,6 +104,22 @@ type OciAnnotationRowView = {
 };
 
 // =====================================================================================================================
+type OciDeletionView = {
+    deleteUrl: string;
+    repositoryName: string;
+    csrfToken: string;
+};
+
+// =====================================================================================================================
+type OciDeleteApiResponseJsonType = {
+    status: "deleted";
+    repositoryName: string;
+    deletedTagCount: number;
+    deletedManifestCount: number;
+    deletedBlobCount: number;
+};
+
+// =====================================================================================================================
 type OciRepositoryView = {
     repositoryName: string;
     reference: string;
@@ -120,6 +144,9 @@ type OciRepositoryView = {
     artifactType: string | null;
     tagCount: number;
     manifestCount: number;
+    notice: string | null;
+    error: string | null;
+    deletion: OciDeletionView | null;
 };
 
 // =====================================================================================================================
@@ -135,6 +162,23 @@ export class OciPageController {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // user-readable explanations shown in browser banners when OCI repository deletion is refused.
+    private static readonly DELETION_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
+        ["oci_repository_has_downloads", "An OCI repository with recorded pulls cannot be deleted."],
+        ["oci_repository_not_found", "The OCI repository is no longer published."],
+        ["invalid_oci_repository_name", "The OCI repository name is invalid."],
+    ]);
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether an authenticated actor may delete repositoryName: a signed-in administrator or an API key allowed to
+    // publish to /oci/main/<repositoryName>.
+    private static canDeleteRepository(actor: Actor, repositoryName: string): boolean {
+        const isAdministrator: boolean = actor.kind === "session_user" && actor.isAdmin;
+        const isPublisher: boolean = actor.canWrite(OciModule.mount.resolve(repositoryName));
+        const result: boolean = isAdministrator || isPublisher;
+        return result;
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     private static formatSize(size: number): string {
         let result: string;
@@ -230,8 +274,12 @@ export class OciPageController {
     // =================================================================================================================
     // stored OCI tags, manifests and blobs.
     private readonly ociRepository: OciRepository;
-    // shared browser-session access check.
+    // shared browser-session and API-key access checks.
     private readonly authController: AuthController;
+    // decides which browser actors may see administrator controls.
+    private readonly authorizationPolicy: AuthorizationPolicy;
+    // records OCI repository deletions and refusals in the audit log.
+    private readonly auditService: AuditService;
     // renders content templates inside the shared shell.
     private readonly pageRenderer: PageRenderer;
     // searchable repository listing.
@@ -242,27 +290,43 @@ export class OciPageController {
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
     // download totals shown on both pages.
     private readonly downloadStats: DownloadStats;
+    // safety-checked soft-deletion of OCI repository pointer records.
+    private readonly ociDeletionService: OciDeletionService;
 
     // -----------------------------------------------------------------------------------------------------------------
     constructor(
         ociRepository: OciRepository,
         authController: AuthController,
+        authorizationPolicy: AuthorizationPolicy,
+        auditService: AuditService,
         pageRenderer: PageRenderer,
         downloadStats: DownloadStats,
     ) {
         this.ociRepository = ociRepository;
         this.authController = authController;
+        this.authorizationPolicy = authorizationPolicy;
+        this.auditService = auditService;
         this.pageRenderer = pageRenderer;
         this.indexTemplate = pageRenderer.template<OciIndexView>("oci/index.html");
         this.repositoryTemplate = pageRenderer.template<OciRepositoryView>("oci/repository.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
         this.downloadStats = downloadStats;
+        this.ociDeletionService = new OciDeletionService();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
     createRouter(): express.Router {
         const result: express.Router = express.Router();
         const browser: express.RequestHandler = this.authController.requireBrowserUser.bind(this.authController);
+        const administrator: express.RequestHandler = this.authController.requireAdminBrowserUser.bind(
+            this.authController,
+        );
+        const machine: express.RequestHandler = this.authController.requirePackageActor.bind(this.authController);
+        result.delete(
+            ["/api/oci/repositories", "/api/oci/repositories/*repositoryName"],
+            machine,
+            this.deleteApiRepository.bind(this),
+        );
         result.use("/oci-ui", browser);
         result.use("/oci-ui", (_req, res, next) => {
             res.set("Cache-Control", "private, no-store");
@@ -270,6 +334,11 @@ export class OciPageController {
         });
         result.get("/oci-ui", this.index.bind(this));
         result.get("/oci-ui/repositories", this.repositoriesPage.bind(this));
+        result.post(
+            "/oci-ui/repository/:repositoryName/delete",
+            administrator,
+            this.deleteBrowserRepository.bind(this),
+        );
         result.get("/oci-ui/repository/:repositoryName", this.repository.bind(this));
         return result;
     }
@@ -331,6 +400,8 @@ export class OciPageController {
                 repositoryWord: repositories.length === 1 ? "repository" : "repositories",
                 sortOptions: OciPageController.sortOptions(query, activeSort),
                 repositories,
+                notice: typeof req.query.notice === "string" ? req.query.notice : null,
+                error: typeof req.query.error === "string" ? req.query.error : null,
             });
             res.type("html").send(
                 this.pageRenderer.page({
@@ -478,6 +549,14 @@ export class OciPageController {
                     const shortReference: string = selectedTag !== null
                         ? selectedTag.name
                         : OciPageController.shortDigest(selectedManifest.digest);
+                    let deletion: OciDeletionView | null = null;
+                    if (this.authorizationPolicy.canViewAdministration(req.auth)) {
+                        deletion = {
+                            deleteUrl: `${OciPageController.repositoryUrl(repositoryName)}/delete`,
+                            repositoryName,
+                            csrfToken: req.loginSession?.csrfToken ?? "",
+                        };
+                    }
                     const content: string = this.repositoryTemplate.render({
                         repositoryName,
                         reference: fullReference,
@@ -519,6 +598,9 @@ export class OciPageController {
                         artifactType: selectedManifest.artifactType,
                         tagCount: repository.tags.length,
                         manifestCount: repository.manifests.length,
+                        notice: typeof req.query.notice === "string" ? req.query.notice : null,
+                        error: typeof req.query.error === "string" ? req.query.error : null,
+                        deletion,
                     });
                     res.type("html").send(
                         this.pageRenderer.page({
@@ -567,5 +649,161 @@ export class OciPageController {
             counts,
         };
         return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // soft-deletes an unused OCI repository from the administrator browser page and redirects with a status banner.
+    private async deleteBrowserRepository(
+        req: express.Request,
+        res: express.Response,
+        next: express.NextFunction,
+    ): Promise<void> {
+        const rawRepositoryName: string = routeParams.routeParam(req, "repositoryName");
+        try {
+            const report: OciDeletionReport = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+                .transactional((entityManager: EntityManager) =>
+                    this.ociDeletionService.deleteRepository(entityManager, rawRepositoryName),
+                );
+            await this.removeCancelledUploadFiles(report.cancelledUploadIds);
+            this.recordRepositoryDeleted(req, res, report, 303);
+            const tagSummary: string = OciPageController.countLabel(report.deletedTagCount, "tag");
+            const manifestSummary: string = OciPageController.countLabel(report.deletedManifestCount, "manifest");
+            const notice: string = `Deleted OCI repository ${report.repositoryName} (${tagSummary}, ${manifestSummary}).`;
+            res.redirect(303, `/oci-ui?notice=${encodeURIComponent(notice)}`);
+        }
+        catch (error: unknown) {
+            const code: string = error instanceof Error ? error.message : "";
+            const message: string | undefined = OciPageController.DELETION_ERROR_MESSAGES.get(code);
+            if (message === undefined) {
+                next(error);
+            }
+            else if (code === "oci_repository_has_downloads") {
+                const repositoryUrl: string = OciPageController.repositoryUrl(rawRepositoryName);
+                res.redirect(303, `${repositoryUrl}?error=${encodeURIComponent(message)}`);
+            }
+            else {
+                res.redirect(303, `/oci-ui?error=${encodeURIComponent(message)}`);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serves DELETE /api/oci/repositories/*repositoryName for administrators and scoped OCI publish API keys.
+    private async deleteApiRepository(
+        req: express.Request,
+        res: express.Response,
+        next: express.NextFunction,
+    ): Promise<void> {
+        res.set("Cache-Control", "private, no-store");
+        const rawRepositoryName: string = routeParams.wildcardPath(req, "repositoryName");
+        const actor: Actor = req.auth!;
+        const isSessionUser: boolean = actor.kind === "session_user";
+        const doesOriginMatch: boolean = req.get("Origin") === requestOrigin.originOf(req);
+        const isCookieWithoutOrigin: boolean = isSessionUser && !doesOriginMatch;
+
+        let validRepositoryName: string | null = null;
+        try {
+            validRepositoryName = OciRepository.requireRepositoryName(rawRepositoryName);
+        }
+        catch {
+            validRepositoryName = null;
+        }
+
+        if (isCookieWithoutOrigin) {
+            this.recordApiFailure(req, res, 403, "page_origin_required");
+            res.status(403).json({error: "page_origin_required"});
+        }
+        else if (validRepositoryName === null) {
+            this.recordApiFailure(req, res, 400, "invalid_oci_repository_name");
+            res.status(400).json({error: "invalid_oci_repository_name"});
+        }
+        else if (!OciPageController.canDeleteRepository(actor, validRepositoryName)) {
+            this.recordApiFailure(req, res, 403, "repository_delete_forbidden");
+            res.status(403).json({error: "repository_delete_forbidden"});
+        }
+        else {
+            try {
+                const repositoryToDelete: string = validRepositoryName;
+                const report: OciDeletionReport = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+                    .transactional((entityManager: EntityManager) =>
+                        this.ociDeletionService.deleteRepository(entityManager, repositoryToDelete),
+                    );
+                await this.removeCancelledUploadFiles(report.cancelledUploadIds);
+                this.recordRepositoryDeleted(req, res, report, 200);
+                const body: OciDeleteApiResponseJsonType = {
+                    status: "deleted",
+                    repositoryName: report.repositoryName,
+                    deletedTagCount: report.deletedTagCount,
+                    deletedManifestCount: report.deletedManifestCount,
+                    deletedBlobCount: report.deletedBlobCount,
+                };
+                res.status(200).json(body);
+            }
+            catch (error: unknown) {
+                const code: string = error instanceof Error ? error.message : "";
+                if (code === "oci_repository_not_found") {
+                    this.recordApiFailure(req, res, 404, code);
+                    res.status(404).json({error: code});
+                }
+                else if (code === "oci_repository_has_downloads") {
+                    this.recordApiFailure(req, res, 409, code);
+                    res.status(409).json({error: code});
+                }
+                else {
+                    next(error);
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // removes temporary .part upload files after the database transaction that cancelled them has committed.
+    private async removeCancelledUploadFiles(uploadIds: string[]): Promise<void> {
+        for (const uploadId of uploadIds) {
+            await this.ociRepository.removeUploadFile(uploadId);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // writes an OCI_REPOSITORY_DELETED audit event with counts of soft-deleted pointer rows.
+    private recordRepositoryDeleted(
+        req: express.Request,
+        res: express.Response,
+        report: OciDeletionReport,
+        statusCode: number,
+    ): void {
+        this.auditService.record(
+            new ExpressRequestFacts(req, res),
+            {
+                action: "OCI_REPOSITORY_DELETED",
+                resourceType: "oci_repository",
+                resourceId: report.repositoryName,
+                statusCode,
+                details: {
+                    deletedTagCount: report.deletedTagCount,
+                    deletedManifestCount: report.deletedManifestCount,
+                    deletedBlobCount: report.deletedBlobCount,
+                },
+            },
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // writes an OCI_REQUEST_FAILED audit event when an API deletion request is rejected.
+    private recordApiFailure(
+        req: express.Request,
+        res: express.Response,
+        statusCode: number,
+        errorCode: string,
+    ): void {
+        this.auditService.record(
+            new ExpressRequestFacts(req, res),
+            {
+                action: "OCI_REQUEST_FAILED",
+                resourceType: "oci_repository",
+                statusCode,
+                errorCode,
+            },
+        );
     }
 }

@@ -193,6 +193,11 @@ docker pull packrat.example/platform/worker@sha256:...
 # Push arbitrary OCI artifacts or Helm charts:
 helm push my-chart-0.3.0.tgz oci://packrat.example/charts
 oras push packrat.example/bundles/policy:1.0.0 ./policy.wasm:application/wasm
+
+# Soft-delete an unused OCI repository (requires 0 recorded pulls; leaves shared CAS blobs intact):
+curl -fsSL -X DELETE \
+  -H "Authorization: Bearer ${PACKRAT_API_KEY:?}" \
+  https://packrat.example/api/oci/repositories/platform/worker
 ```
 
 ---

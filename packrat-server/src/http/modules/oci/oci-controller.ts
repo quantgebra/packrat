@@ -204,8 +204,12 @@ export class OciController {
         const repositoryName: string = OciController.repositoryName(req);
         this.requireWrite(req, repositoryName);
         const digestText: string | null = OciController.queryText(req, "digest");
-        const upload: OciUploadEntity = await this.transaction(res, (entityManager) =>
-            this.ociRepository.beginUpload(entityManager, repositoryName));
+        const upload: OciUploadEntity = await this.transaction(
+            res,
+            async (entityManager: EntityManager): Promise<OciUploadEntity> =>
+                this.ociRepository.beginUpload(entityManager, repositoryName),
+        );
+        await this.ociRepository.createUploadFile(upload.id);
         if (digestText === null) {
             OciController.setUploadHeaders(res, upload);
             res.status(202).set("Content-Length", "0").end();

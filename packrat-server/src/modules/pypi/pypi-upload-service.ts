@@ -2,7 +2,6 @@
 // during shared commit. Who may publish or withdraw is decided by the repositories of the actor's upload key.
 
 import type {Mount} from "@/core/namespace/mount";
-import type {RequestFacts, AuditService} from "@/core/audit/audit-service";
 import type {PypiRepository} from "@/modules/pypi/persistence/pypi-repository";
 import type {PypiDistribution} from "@/modules/pypi/model/pypi-distribution";
 import type {PypiProject} from "@/modules/pypi/model/pypi-project";
@@ -39,24 +38,25 @@ export class PypiUploadService {
     // =================================================================================================================
     // the feature's storage for projects, releases, and withdrawals.
     private readonly pypiRepository: PypiRepository;
-    // the existing shared audit writer kept together with the feature's storage.
-    private readonly auditService: AuditService;
     // the Python repository's mount, whose paths an upload key must be allowed to write.
     private readonly mount: Mount;
 
     // -----------------------------------------------------------------------------------------------------------------
-    // keep the feature's storage, its mount and the existing shared audit writer together.
-    constructor(pypiRepository: PypiRepository, auditService: AuditService, mount: Mount) {
+    // keep the feature's storage and its mount together.
+    constructor(pypiRepository: PypiRepository, mount: Mount) {
         this.pypiRepository = pypiRepository;
-        this.auditService = auditService;
         this.mount = mount;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // withdraw a bad release without deleting its files, recording who withdrew it; who may is the caller's decision.
-    async withdraw(entityManager: EntityManager, project: PypiProject, version: PypiVersion, reason: string, withdrawnBy: string, requestFacts: RequestFacts): Promise<void> {
+    // withdraw a bad release without deleting its files in the caller's transaction; who may is the caller's decision.
+    async withdraw(
+        entityManager: EntityManager,
+        project: PypiProject,
+        version: PypiVersion,
+        reason: string,
+        withdrawnBy: string,
+    ): Promise<void> {
         await this.pypiRepository.withdraw(entityManager, project, version, reason, withdrawnBy);
-        this.auditService.record(requestFacts, {action: "PYPI_RELEASE_WITHDRAWN", resourceType: "pypi_release",
-            resourceId: `${project.normalizedName}/${version.value}`, statusCode: 200, details: {reason}});
     }
 }

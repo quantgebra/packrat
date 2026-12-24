@@ -89,12 +89,17 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // open an empty resumable upload and its durable record together.
-    async beginUpload(entityManager: EntityManager, repositoryName: string): Promise<OciUploadEntity> {
+    // open a durable resumable upload record in the caller's database transaction.
+    beginUpload(entityManager: EntityManager, repositoryName: string): OciUploadEntity {
         const result: OciUploadEntity = OciUploadEntity.create(entityManager, repositoryName);
-        await fs.mkdir(this.uploadRoot, {recursive: true});
-        await fs.writeFile(this.uploadPath(result.id), Buffer.alloc(0), {flag: "wx"});
         return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // create the empty temporary .part file on disk outside the database transaction.
+    async createUploadFile(id: string): Promise<void> {
+        await fs.mkdir(this.uploadRoot, {recursive: true});
+        await fs.writeFile(this.uploadPath(id), Buffer.alloc(0), {flag: "wx"});
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -141,9 +146,16 @@ export class OciRepository {
         if (stats.size !== upload.size) {
             throw new OciError(416, "BLOB_UPLOAD_INVALID", "The upload changed while it was being completed.", upload.id);
         }
-        let result: OciBlobEntity | null = await this.blob(entityManager, upload.repositoryName, digest);
+        let result: OciBlobEntity | null = await OciBlobEntity.findAnyByRepositoryAndDigest(
+            entityManager,
+            upload.repositoryName,
+            digest.value,
+        );
         if (result === null) {
             result = OciBlobEntity.create(entityManager, upload.repositoryName, digest.value, upload.size);
+        }
+        else if (result.deletedAt !== null) {
+            result.restore(upload.size, new Date());
         }
         upload.delete(entityManager);
         return result;
@@ -170,7 +182,8 @@ export class OciRepository {
         reference: string,
     ): Promise<OciManifestEntity> {
         await this.checkManifestReferences(entityManager, repositoryName, manifest);
-        let result: OciManifestEntity | null = await OciManifestEntity.findByRepositoryAndDigest(
+        const now: Date = new Date();
+        let result: OciManifestEntity | null = await OciManifestEntity.findAnyByRepositoryAndDigest(
             entityManager,
             repositoryName,
             manifest.digest.value,
@@ -187,6 +200,16 @@ export class OciRepository {
                 manifest.annotations,
             );
         }
+        else if (result.deletedAt !== null) {
+            result.restore(
+                manifest.mediaType,
+                manifest.bytes.length,
+                manifest.artifactType,
+                manifest.subjectDescriptor?.digest.value ?? null,
+                manifest.annotations,
+                now,
+            );
+        }
         if (OciDigest.isValid(reference)) {
             if (reference !== manifest.digest.value) {
                 throw new OciError(400, "DIGEST_INVALID", "The manifest reference does not match its bytes.", reference);
@@ -196,12 +219,16 @@ export class OciRepository {
             if (!OciManifest.isValidTag(reference)) {
                 throw new OciError(400, "TAG_INVALID", "The tag is invalid.", reference);
             }
-            const tag: OciTagEntity | null = await OciTagEntity.findByRepositoryAndName(entityManager, repositoryName, reference);
+            const tag: OciTagEntity | null = await OciTagEntity.findAnyByRepositoryAndName(
+                entityManager,
+                repositoryName,
+                reference,
+            );
             if (tag === null) {
                 OciTagEntity.create(entityManager, repositoryName, reference, manifest.digest.value);
             }
             else {
-                tag.pointTo(manifest.digest.value, new Date());
+                tag.pointTo(manifest.digest.value, now);
             }
         }
         return result;

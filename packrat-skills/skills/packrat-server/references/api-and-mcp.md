@@ -14,6 +14,7 @@
 | `GET /llm-tools` | Browser login session | Interactive Web UI guide for installing skills (`npx skills` or `.tar.gz`) and connecting MCP clients. |
 | `GET /llm-tools/skills.tar.gz` *(alias `/account/keys/skills.tar.gz`)* | Browser login session | Browser download of `packrat-skills.tar.gz`. |
 | `POST /mcp` *(alias `POST /api/mcp`)* | API key (`Bearer pr_...`) | Stateless Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint (`GET`/`DELETE` return `405`). |
+| `DELETE /api/oci/repositories/<name>` | API key with publish scope on `/oci/main/<name>` *(or admin session + `Origin`)* | Soft-deletes an unused OCI repository's tag, manifest, and blob pointers (`409 oci_repository_has_downloads` if recorded pulls exist) while leaving shared CAS blobs in `oci/blobs/` untouched. |
 | `POST /transactions` & `/transactions/:id/*` | API key (`Bearer pr_...`) with publish permission | Atomic multi-file staging, provenance metadata (`PATCH /transactions/:id/metadata`), status inspection, commit, and cancel. |
 
 *(Note: Cookie-only browser requests to `/api/skills*` and `/mcp` are rejected with `401 Unauthorized` so cross-site pages cannot invoke API or MCP endpoints with ambient cookies. Always pass `Authorization: Bearer pr_...`.)*

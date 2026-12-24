@@ -32,6 +32,16 @@ export class OciUploadEntity {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // lists every open resumable upload session belonging to one OCI repository.
+    static async listByRepository(
+        entityManager: EntityManager,
+        repositoryName: string,
+    ): Promise<OciUploadEntity[]> {
+        const result: OciUploadEntity[] = await entityManager.find(OciUploadEntity, {repositoryName});
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================

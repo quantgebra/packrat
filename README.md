@@ -55,7 +55,8 @@ container with one data volume: a SQLite database by default, or Postgres when c
   read-only ceiling), while administrators also issue named keys for service accounts (`service:<username>`). Secrets
   are revealed once and only their SHA-256 hashes are stored, with last-used timestamps tracked and per-key revocation
   or whole-account disablement at any time. Administrators can delete unused Maven releases or packages when they have
-  no recorded downloads or same-repository dependents.
+  no recorded downloads or same-repository dependents, and administrators or scoped OCI publish keys can soft-delete
+  unused OCI repositories (with zero recorded pulls) while leaving shared CAS blobs intact.
 - **Agent skills and MCP**: ships version-matched agent skills (`@quantgebra/packrat-skills`: `packrat-packages` and
   `packrat-server`, installable directly from a running server with `npx skills add <server-url>` via
   `/.well-known/agent-skills/index.json` or downloadable as `/api/skills.tar.gz`) and a built-in read-only Streamable

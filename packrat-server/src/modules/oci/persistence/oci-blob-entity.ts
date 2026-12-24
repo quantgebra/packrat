@@ -11,32 +11,76 @@ export class OciBlobEntity {
     // =================================================================================================================
     // -----------------------------------------------------------------------------------------------------------------
     static create(entityManager: EntityManager, repositoryName: string, digest: string, size: number): OciBlobEntity {
-        const result: OciBlobEntity = new OciBlobEntity(repositoryName, digest, size, new Date());
+        const result: OciBlobEntity = new OciBlobEntity(repositoryName, digest, size, new Date(), null);
         entityManager.persist(result);
         return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // finds an active (non-deleted) blob pointer for one repository and digest.
     static async findByRepositoryAndDigest(
         entityManager: EntityManager,
         repositoryName: string,
         digest: string,
     ): Promise<OciBlobEntity | null> {
-        const result: OciBlobEntity | null = await entityManager.findOne(OciBlobEntity, {repositoryName, digest});
+        const result: OciBlobEntity | null = await entityManager.findOne(
+            OciBlobEntity,
+            {
+                repositoryName,
+                digest,
+                deletedAt: null,
+            },
+        );
         return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // finds a blob pointer for one repository and digest regardless of whether it was previously soft-deleted.
+    static async findAnyByRepositoryAndDigest(
+        entityManager: EntityManager,
+        repositoryName: string,
+        digest: string,
+    ): Promise<OciBlobEntity | null> {
+        const result: OciBlobEntity | null = await entityManager.findOne(
+            OciBlobEntity,
+            {
+                repositoryName,
+                digest,
+            },
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // lists active (non-deleted) blob pointers matching any of the given digests in one repository.
     static async listByRepositoryAndDigests(
         entityManager: EntityManager,
         repositoryName: string,
         digests: string[],
     ): Promise<OciBlobEntity[]> {
+        const uniqueDigests: string[] = [...new Set(digests)];
         const result: OciBlobEntity[] = await entityManager.find(
             OciBlobEntity,
             {
                 repositoryName,
-                digest: {$in: [...new Set(digests)]},
+                digest: {$in: uniqueDigests},
+                deletedAt: null,
+            },
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // lists every active (non-deleted) blob pointer belonging to one OCI repository.
+    static async listActiveByRepository(
+        entityManager: EntityManager,
+        repositoryName: string,
+    ): Promise<OciBlobEntity[]> {
+        const result: OciBlobEntity[] = await entityManager.find(
+            OciBlobEntity,
+            {
+                repositoryName,
+                deletedAt: null,
             },
         );
         return result;
@@ -52,17 +96,40 @@ export class OciBlobEntity {
     // algorithm-prefixed content digest.
     readonly digest: string;
     // exact content length in bytes.
-    readonly size: number;
-    // when this repository first received the blob.
-    readonly createdAt: Date;
+    size: number;
+    // when this repository received (or most recently re-received) the blob.
+    createdAt: Date;
+    // when this repository's pointer to the blob was soft-deleted, or null while active.
+    deletedAt: Date | null;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(repositoryName: string, digest: string, size: number, createdAt: Date) {
+    constructor(
+        repositoryName: string,
+        digest: string,
+        size: number,
+        createdAt: Date,
+        deletedAt: Date | null = null,
+    ) {
         this.id = crypto.randomUUID();
         this.repositoryName = repositoryName;
         this.digest = digest;
         this.size = size;
         this.createdAt = createdAt;
+        this.deletedAt = deletedAt;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // soft-deletes this repository's pointer to the shared CAS blob without touching the underlying blob bytes.
+    markDeleted(at: Date): void {
+        this.deletedAt = at;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // revives a previously soft-deleted blob pointer when the blob is uploaded to this repository again.
+    restore(size: number, at: Date): void {
+        this.size = size;
+        this.createdAt = at;
+        this.deletedAt = null;
     }
 }
 
@@ -86,6 +153,10 @@ export const OciBlobEntitySchema: EntitySchema<OciBlobEntity> = new EntitySchema
         },
         createdAt: {
             type: "Date",
+        },
+        deletedAt: {
+            type: "Date",
+            nullable: true,
         },
     },
     uniques: [

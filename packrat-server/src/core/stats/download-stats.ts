@@ -85,15 +85,31 @@ export class DownloadStats {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // returns an isolated entity manager when called inside an active transaction context so background counter writes
+    // never attach as a savepoint on a caller's connection.
+    private targetEntityManager(): EntityManager {
+        let result: EntityManager = this.entityManager;
+        if (this.entityManager.isInTransaction()) {
+            result = this.entityManager.fork({
+                clear: true,
+                useContext: false,
+                disableContextResolution: true,
+            });
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // count one download in a transaction of its own. Two first downloads of a file at once both make its count, and the
     // one that loses is refused by the count's unique key; it is tried again, and then finds the count and adds to it.
     private async countWithRetry(file: DownloadedFile): Promise<void> {
+        const targetEntityManager: EntityManager = this.targetEntityManager();
         let attemptsLeft: number = 3;
         let isCounted: boolean = false;
         while (!isCounted) {
             attemptsLeft -= 1;
             try {
-                await this.entityManager.transactional(
+                await targetEntityManager.transactional(
                     (entityManager: EntityManager) => DownloadStats.count(entityManager, file),
                 );
                 isCounted = true;

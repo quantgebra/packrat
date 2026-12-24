@@ -115,6 +115,8 @@ export class OciHttpModule implements HttpModule {
         const pageController: OciPageController = new OciPageController(
             this.ociModule.ociRepository,
             runtime.authController,
+            runtime.authorizationPolicy,
+            runtime.auditService,
             runtime.pageRenderer,
             runtime.downloadStats,
         );

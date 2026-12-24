@@ -657,7 +657,7 @@ export class PackageBrowserPage {
                 }
             });
         }
-        for (const form of document.querySelectorAll(".maven-delete")) {
+        for (const form of document.querySelectorAll(".maven-delete, .oci-delete")) {
             form.addEventListener("submit", (event) => {
                 const message = form instanceof HTMLFormElement ? form.dataset.confirm : null;
                 if (message && !window.confirm(message)) {

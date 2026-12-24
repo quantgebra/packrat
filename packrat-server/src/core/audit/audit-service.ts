@@ -87,11 +87,27 @@ export class AuditService {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // returns an isolated entity manager when called inside an active transaction context so background audit writes
+    // never attach as a savepoint on a caller's connection that may commit before the audit write finishes.
+    private targetEntityManager(): EntityManager {
+        let result: EntityManager = this.entityManager;
+        if (this.entityManager.isInTransaction()) {
+            result = this.entityManager.fork({
+                clear: true,
+                useContext: false,
+                disableContextResolution: true,
+            });
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // write one audit event and handle a write failure without failing the user's application request.
     private async persist(requestFacts: RequestFacts, event: AuditEvent): Promise<void> {
         const actor: AuditActor = event.actor || requestFacts.actor;
+        const targetEntityManager: EntityManager = this.targetEntityManager();
         try {
-            await this.entityManager.transactional((entityManager: EntityManager) => AuditLogEntity.create(
+            await targetEntityManager.transactional((entityManager: EntityManager) => AuditLogEntity.create(
                 entityManager,
                 {
                     requestId: requestFacts.requestId,

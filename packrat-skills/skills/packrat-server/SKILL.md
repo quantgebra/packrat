@@ -7,7 +7,7 @@ description: >-
   DATABASE_URL), auth CLI account recovery,
   local and OIDC sign-in, RBAC roles, permission rules, OIDC group mappings,
   service accounts, and API keys (with optional read-only ceiling), Maven
-  repository management and safe release deletion, audit log monitoring, public
+  repository management and safe Maven/OCI deletion, audit log monitoring, public
   Agent Skills Discovery endpoints (/.well-known/agent-skills/index.json for
   npx skills) and skills archive API, and the Streamable HTTP MCP endpoint (/mcp).
   Use whenever the user asks about running, operating, securing, debugging, or
@@ -76,7 +76,7 @@ Authentication is **always enforced** on PackRat (except `GET /health`, `GET /ap
    ```
    *(In Docker: `docker compose -f docker/compose.yaml exec packrat node dist/main.js auth reset-link admin`.)*
 3. **Unified account, service-account & API key model**:
-   - **Browser sessions** (`/auth/login` via local password or OIDC provider): Human browsing and administration (`/account` shows your account and effective role traces). Browser sessions never publish packages directly; users in the `administrators` role (or a role with an `admin` rule) can manage authentication (`/admin/auth`), roles & permission rules (`/admin/roles`), users & service accounts (`/admin/users`), Maven repositories, unused Maven deletions, PyPI withdrawals, and `/monitoring` audit logs.
+   - **Browser sessions** (`/auth/login` via local password or OIDC provider): Human browsing and administration (`/account` shows your account and effective role traces). Browser sessions never publish packages directly; users in the `administrators` role (or a role with an `admin` rule) can manage authentication (`/admin/auth`), roles & permission rules (`/admin/roles`), users & service accounts (`/admin/users`), Maven repositories, unused Maven and OCI repository deletions, PyPI withdrawals, and `/monitoring` audit logs.
    - **Personal API keys (`pr_...`)**: Self-service on **Integrate -> API keys** (`/account/keys`, multiple named keys per user, optional expiration in days, optional **read-only ceiling**). Act as their owner across package repositories, `/api/skills*`, and `/mcp`, inheriting the owner's RBAC publish roles unless capped as read-only.
    - **Service accounts & CI API keys (`pr_...`)**: Administrators create non-interactive service accounts (`service:<username>`) on **Admin -> Users** (`/admin/users/service-accounts/new`), grant them server-made repository publish roles (`publish:all`, `publish:maven:releases`, `publish:npm:main`, `publish:oci:main`, etc.) or custom sub-path publish rules on **Admin -> Roles** (`/admin/roles`), and issue named API keys for them on `/account/keys/new`.
 
@@ -105,5 +105,5 @@ npx skills update -g
 
 ## Progressive References (Read for Details)
 
-- **[Administration & Troubleshooting Guide](./references/admin-and-troubleshooting.md)** — Reverse-proxy setup, OIDC providers (`/admin/auth`), RBAC publish roles, custom permission rules & group mappings (`/admin/roles`), users & service accounts (`/admin/users`), API keys (`/account/keys`), creating Maven repositories & deleting unused Maven releases, `/monitoring` audit log diagnosis, and background transaction/blob cleanup.
+- **[Administration & Troubleshooting Guide](./references/admin-and-troubleshooting.md)** — Reverse-proxy setup, OIDC providers (`/admin/auth`), RBAC publish roles, custom permission rules & group mappings (`/admin/roles`), users & service accounts (`/admin/users`), API keys (`/account/keys`), creating Maven repositories & deleting unused Maven releases or OCI repositories, `/monitoring` audit log diagnosis, and background transaction/blob cleanup.
 - **[HTTP API & MCP Integration Reference](./references/api-and-mcp.md)** — Server endpoints (`/health`, `/.well-known/agent-skills/*`, `/api/skills`, `/api/skills.tar.gz`, `/mcp`), complete catalog of every MCP tool and its input schema, and ready-to-paste client configs for Claude Code, Antigravity, and Kimi Code.
