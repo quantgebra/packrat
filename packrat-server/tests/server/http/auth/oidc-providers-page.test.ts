@@ -98,6 +98,18 @@ describe("OIDC provider settings", () => {
         expect(mapped.text).toContain("packrat-admins");
         expect(mapped.text).toContain("administrators");
 
+        const editPage: request.Response = await admin
+            .get("/admin/auth/providers/authentik/edit")
+            .expect(200);
+        expect(editPage.text).toContain("Edit OIDC provider");
+        expect(editPage.text).toContain("client secret stored");
+        expect(editPage.text).not.toContain("a-secret-that-must-not-appear");
+        expect(editPage.text).toContain("/auth/oidc/authentik/callback");
+        expect(editPage.text).toContain("/auth/oidc/authentik/login");
+        expect(editPage.text).toContain("packrat-admins");
+        expect(editPage.text).toContain("administrators");
+        expect(editPage.text).toContain('<details class="form-disclosure" open>');
+
         const user: UserRecord = await testUsers.saveTestUser(
             testUtils.testDatabase.entityManager(),
             {

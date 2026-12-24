@@ -906,8 +906,15 @@ input[type="radio"] {
     padding: 0;
 }
 
+input[readonly] {
+    background: var(--bg);
+    color: var(--muted);
+    border-style: dashed;
+    cursor: default;
+}
+
 select:focus,
-input:focus,
+input:not([readonly]):focus,
 textarea:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
@@ -1684,13 +1691,34 @@ tbody tr:hover td,
 .form-stack {
     display: flex;
     flex-direction: column;
+    gap: 15px;
+}
+
+.form-section {
+    display: flex;
+    flex-direction: column;
     gap: 12px;
+}
+
+.form-section + .form-section {
+    padding-top: 14px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.form-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 0;
 }
 
 .form-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px 14px;
+    align-items: start;
 }
 
 .form-grid-upload-key {
@@ -1716,11 +1744,24 @@ tbody tr:hover td,
     color: var(--text-secondary);
 }
 
-.form-field input,
+.form-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.form-field input:not([type="checkbox"]):not([type="radio"]),
 .form-field select,
 .form-field textarea {
     width: 100%;
     font-weight: 400;
+}
+
+.form-field input.input-mono,
+.form-field textarea.input-mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
 }
 
 .form-checkbox-line {
@@ -1730,6 +1771,118 @@ tbody tr:hover td,
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
+    cursor: pointer;
+}
+
+.form-checkbox-line input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+    margin: 0;
+}
+
+.form-checkbox-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.form-checkbox-card:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+}
+
+.form-checkbox-card input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+    margin: 2px 0 0;
+}
+
+.form-checkbox-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.form-checkbox-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.35;
+}
+
+details.form-disclosure {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+}
+
+details.form-disclosure > summary {
+    padding: 10px 13px;
+    background: var(--surface-2);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    transition: background 0.12s ease;
+}
+
+details.form-disclosure > summary::-webkit-details-marker {
+    display: none;
+}
+
+details.form-disclosure > summary:hover {
+    background: var(--surface-hover);
+}
+
+details.form-disclosure > summary:focus {
+    outline: none;
+}
+
+details.form-disclosure > summary:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.form-disclosure-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.form-disclosure-chevron {
+    display: inline-block;
+    font-size: 11px;
+    color: var(--muted);
+    transition: transform 0.14s ease;
+}
+
+details.form-disclosure[open] .form-disclosure-chevron {
+    transform: rotate(90deg);
+}
+
+.form-disclosure-body {
+    padding: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    background: var(--surface);
 }
 
 .checkbox-pills {
@@ -1757,6 +1910,8 @@ tbody tr:hover td,
     align-items: center;
     gap: 8px;
     margin-top: 4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-subtle);
 }
 
 /* Legacy repositories.html list */
@@ -2591,6 +2746,10 @@ form.inline {
     overflow-wrap: anywhere;
 }
 
+.copy-box button {
+    flex-shrink: 0;
+}
+
 .minted-banner {
     background: var(--surface);
     border: 1px solid var(--accent);
@@ -2630,17 +2789,68 @@ form.inline {
 
 .perm-line {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 9px;
     font-size: 12.5px;
-    padding: 8px 11px;
+    line-height: 1.45;
+    padding: 9px 11px;
     border-radius: 8px;
     background: var(--bg);
     border: 1px solid var(--border);
 }
 
+.perm-line > .badge {
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
 .perm-line-between {
+    align-items: center;
     justify-content: space-between;
+}
+
+.check-icon {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--success-bg);
+    border: 1px solid var(--success-border);
+    color: var(--success);
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.guide-step {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.guide-step + .guide-step {
+    margin-top: 16px;
+    padding-top: 15px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.guide-step-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.guide-endpoint-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-top: 2px;
 }
 
 .trace-block {

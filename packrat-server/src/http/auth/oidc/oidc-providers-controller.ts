@@ -31,6 +31,20 @@ type OidcAdminMappingView = {
 };
 
 // =====================================================================================================================
+// one group-to-role mapping belonging to a single OIDC provider, shown on its edit page.
+type ProviderGroupMappingView = {
+    providerGroup: string;
+    roleName: string;
+};
+
+// =====================================================================================================================
+// preloaded provider state and group mappings read for the edit form.
+type LoadedProviderEditState = {
+    provider: ProviderView | undefined;
+    providerMappings: ProviderGroupMappingView[];
+};
+
+// =====================================================================================================================
 // view model for /admin/auth (and /auth/settings).
 type ProviderSettingsView = {
     basePath: string;
@@ -62,6 +76,10 @@ type ProviderFormView = ProviderInput & {
     isLogoutNone: boolean;
     isLogoutStandard: boolean;
     isLogoutAuth0: boolean;
+    hasAdvancedCustomizations: boolean;
+    shouldOpenAdvanced: boolean;
+    providerMappings: ProviderGroupMappingView[];
+    hasProviderMappings: boolean;
     csrfToken: string;
 };
 
@@ -105,6 +123,40 @@ export class OidcProvidersController {
             isInsecureHttpAllowed: req.body?.isInsecureHttpAllowed === "on",
             authorizeParameters: OidcProvidersController.text(req, "authorizeParameters"),
         };
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether any field inside the collapsible advanced OIDC section differs from PackRat's defaults.
+    private static hasAdvancedCustomizations(input: ProviderInput): boolean {
+        const hasCustomUsername: boolean = input.usernameClaim.trim() !== "preferred_username";
+        const hasCustomName: boolean = input.nameClaim.trim() !== "name";
+        const hasCustomEmail: boolean = input.emailClaim.trim() !== "email";
+        const hasCustomIdentityClaims: boolean = hasCustomUsername || hasCustomName || hasCustomEmail;
+        const hasCustomLogout: boolean = input.logout !== "none" && input.logout !== "";
+        const hasExtraParameters: boolean = input.authorizeParameters.trim() !== "";
+        const hasTransportOrLogoutCustomization: boolean =
+            hasCustomLogout || hasExtraParameters || input.isInsecureHttpAllowed;
+        const result: boolean = hasCustomIdentityClaims || hasTransportOrLogoutCustomization;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // collects all group-to-role mappings configured for one OIDC provider name, sorted by group and role.
+    private static mappingsForProvider(roles: RoleView[], providerName: string): ProviderGroupMappingView[] {
+        const rawMappings: ProviderGroupMappingView[] = roles.flatMap((role) =>
+            role.mappedFrom
+                .filter((mapping) => mapping.providerName === providerName)
+                .map((mapping) => ({
+                    providerGroup: mapping.providerGroup,
+                    roleName: role.name,
+                })),
+        );
+        const result: ProviderGroupMappingView[] = rawMappings.sort(
+            (left, right) =>
+                left.providerGroup.localeCompare(right.providerGroup)
+                || left.roleName.localeCompare(right.roleName),
+        );
+        return result;
     }
 
     // =================================================================================================================
@@ -232,33 +284,40 @@ export class OidcProvidersController {
             true,
             null,
             false,
+            [],
             200,
         );
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // GET /providers/:name/edit: render the Edit OIDC Provider workbench.
+    // GET /providers/:name/edit: render the Edit OIDC Provider workbench with its active group mappings.
     private async editProvider(req: Request, res: Response): Promise<void> {
         const name: string = routeParams.routeParam(req, "name");
         const origin: string = requestOrigin.originOf(req);
-        const provider: ProviderView | undefined = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+        const loaded: LoadedProviderEditState = await requestEntityManagers.entityManagerOf<EntityManager>(res)
             .transactional(
-                async (entityManager: EntityManager): Promise<ProviderView | undefined> => {
+                async (entityManager: EntityManager): Promise<LoadedProviderEditState> => {
                     const providers: ProviderView[] = await providerViewModule.listProviderViews(entityManager, origin);
-                    return providers.find((item) => item.name === name);
+                    const roles: RoleView[] = await this.roleService.list(entityManager);
+                    const result: LoadedProviderEditState = {
+                        provider: providers.find((item) => item.name === name),
+                        providerMappings: OidcProvidersController.mappingsForProvider(roles, name),
+                    };
+                    return result;
                 },
             );
-        if (provider !== undefined) {
+        if (loaded.provider !== undefined) {
             this.renderProviderForm(
                 req,
                 res,
                 {
-                    ...provider,
+                    ...loaded.provider,
                     secret: "",
                 },
                 false,
                 null,
-                provider.isSecretPresent,
+                loaded.provider.isSecretPresent,
+                loaded.providerMappings,
                 200,
             );
         }
@@ -281,8 +340,28 @@ export class OidcProvidersController {
         }
         catch (error: unknown) {
             if (error instanceof AuthError) {
-                const isExistingProvider: boolean = !isNew;
-                this.renderProviderForm(req, res, input, isNew, error.message, isExistingProvider, 400);
+                let isSecretPresent: boolean = false;
+                let providerMappings: ProviderGroupMappingView[] = [];
+                if (!isNew) {
+                    const origin: string = requestOrigin.originOf(req);
+                    const loaded: LoadedProviderEditState = await requestEntityManagers
+                        .entityManagerOf<EntityManager>(res)
+                        .transactional(async (entityManager: EntityManager): Promise<LoadedProviderEditState> => {
+                            const providers: ProviderView[] = await providerViewModule.listProviderViews(
+                                entityManager,
+                                origin,
+                            );
+                            const roles: RoleView[] = await this.roleService.list(entityManager);
+                            const result: LoadedProviderEditState = {
+                                provider: providers.find((item) => item.name === routeName),
+                                providerMappings: OidcProvidersController.mappingsForProvider(roles, routeName),
+                            };
+                            return result;
+                        });
+                    isSecretPresent = loaded.provider?.isSecretPresent ?? false;
+                    providerMappings = loaded.providerMappings;
+                }
+                this.renderProviderForm(req, res, input, isNew, error.message, isSecretPresent, providerMappings, 400);
             }
             else {
                 next(error);
@@ -327,13 +406,18 @@ export class OidcProvidersController {
         isNew: boolean,
         error: string | null,
         isSecretPresent: boolean,
+        providerMappings: ProviderGroupMappingView[],
         status: number,
     ): void {
         const basePath: string = OidcProvidersController.basePathOf(req);
-        const heading: string = isNew ? "Add an OIDC provider" : `OIDC provider ${input.name}`;
+        const heading: string = isNew ? "Add OIDC provider" : "Edit OIDC provider";
+        const breadcrumbLabel: string = isNew ? heading : `OIDC provider ${input.name}`;
+        const pageTitle: string = isNew ? heading : `${heading} (${input.name})`;
         const action: string = isNew
             ? `${basePath}/providers`
             : `${basePath}/providers/${encodeURIComponent(input.name)}`;
+        const hasAdvancedCustomizations: boolean = OidcProvidersController.hasAdvancedCustomizations(input);
+        const shouldOpenAdvanced: boolean = error !== null || hasAdvancedCustomizations;
         const content: string = this.formTemplate.render({
             ...input,
             secret: "",
@@ -347,10 +431,14 @@ export class OidcProvidersController {
             isLogoutNone: input.logout === "none",
             isLogoutStandard: input.logout === "standard",
             isLogoutAuth0: input.logout === "auth0",
+            hasAdvancedCustomizations,
+            shouldOpenAdvanced,
+            providerMappings,
+            hasProviderMappings: providerMappings.length > 0,
             csrfToken: req.loginSession?.csrfToken ?? "",
         });
         res.status(status).type("html").send(this.pageRenderer.page({
-            title: heading,
+            title: pageTitle,
             content,
             actor: req.auth,
             current: {moduleName: "auth-settings"},
@@ -359,7 +447,7 @@ export class OidcProvidersController {
                     label: "Authentication",
                     url: basePath,
                 },
-                {label: heading},
+                {label: breadcrumbLabel},
             ],
         }));
     }
