@@ -3,7 +3,13 @@
         <h1>
             <span class="mono">{{repositoryName}}</span>
             <code class="pkg-version" title="{{reference}}">{{shortReference}}</code>
-            {{#isLatest}}<span class="badge success">latest</span>{{/isLatest}}
+            {{#hasSiblingTags}}
+            <span class="oci-tag-list">
+                {{#siblingTags}}
+                <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}">{{name}}</a>
+                {{/siblingTags}}
+            </span>
+            {{/hasSiblingTags}}
             <span class="badge tag">manifest &middot; {{size}}</span>
         </h1>
         {{#description}}<p class="subtitle">{{description}}</p>{{/description}}
@@ -21,10 +27,10 @@
 </div>
 
 <div class="provenance-bar">
-    <span>Updated <strong>{{updated}}</strong></span>
+    <span>Updated <strong>{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</strong></span>
     <span>Media type <code>{{mediaType}}</code></span>
     {{#artifactType}}<span>Artifact <code>{{artifactType}}</code></span>{{/artifactType}}
-    <span>Pulls <strong>{{referenceDownloads}}</strong> this reference (<strong>{{totalDownloads}}</strong> total)</span>
+    <span>Pulls <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
 </div>
 
 {{#notice}}<p class="notice" role="status">{{notice}}</p>{{/notice}}
@@ -54,43 +60,63 @@
             <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-manifests"{{#isManifestsDefault}} checked{{/isManifestsDefault}}>
             <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-annotations">
             <div class="tabs">
-                <label for="pkg-tab-tags">Tags <span class="tab-count">{{tagCount}}</span></label>
+                <label for="pkg-tab-tags">Tagged versions <span class="tab-count">{{taggedVersionCount}}</span></label>
                 <label for="pkg-tab-manifests">Manifests <span class="tab-count">{{manifestCount}}</span></label>
                 <label for="pkg-tab-annotations">Annotations <span class="tab-count">{{annotationCount}}</span></label>
             </div>
             <div class="tab-panel tab-tags">
-                {{#tags.length}}
+                {{#taggedVersions.length}}
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Tag</th><th>Manifest Digest</th><th>Pulls</th><th>Updated</th></tr></thead>
+                        <thead><tr><th>Tags</th><th>Manifest Digest</th><th>Size</th><th>Pulls</th><th>Updated</th></tr></thead>
                         <tbody>
-                            {{#tags}}
+                            {{#taggedVersions}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
-                                <td><a href="{{url}}"><strong>{{name}}</strong></a>{{#isLatest}} <span class="badge success">latest</span>{{/isLatest}}</td>
-                                <td class="nowrap-cell"><span class="inline-flex-cell"><code title="{{digest}}">{{shortDigest}}</code> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span></td>
-                                <td class="mono-small">{{downloadCount}}</td>
-                                <td class="mono-small">{{updated}}</td>
+                                <td>
+                                    <div class="oci-tag-list">
+                                        {{#tags}}
+                                        <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}{{#isSelected}} is-selected{{/isSelected}}">{{name}}</a>
+                                        {{/tags}}
+                                    </div>
+                                </td>
+                                <td class="nowrap-cell">
+                                    <span class="inline-flex-cell"><a href="{{digestUrl}}" title="{{digest}}"><code>{{shortDigest}}</code></a> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
+                                </td>
+                                <td class="mono-small nowrap-cell">{{size}}</td>
+                                <td class="mono-small nowrap-cell">{{downloadCount}}</td>
+                                <td class="mono-small nowrap-cell">{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</td>
                             </tr>
-                            {{/tags}}
+                            {{/taggedVersions}}
                         </tbody>
                     </table>
                 </div>
-                {{/tags.length}}
-                {{^tags.length}}<p class="package-empty">This repository has no tags. Select a manifest to pull it by digest.</p>{{/tags.length}}
+                {{/taggedVersions.length}}
+                {{^taggedVersions.length}}<p class="package-empty">This repository has no tags. Select a manifest to pull it by digest.</p>{{/taggedVersions.length}}
             </div>
             <div class="tab-panel tab-manifests">
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Digest</th><th>Media Type</th><th>Size</th><th>Published</th></tr></thead>
+                        <thead><tr><th>Digest</th><th>Tags</th><th>Media Type</th><th>Size</th><th>Pulls</th><th>Published</th></tr></thead>
                         <tbody>
                             {{#manifests}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
                                 <td class="nowrap-cell">
                                     <span class="inline-flex-cell"><a href="{{url}}" title="{{digest}}"><code>{{shortDigest}}</code></a> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
                                 </td>
+                                <td>
+                                    {{#tags.length}}
+                                    <div class="oci-tag-list">
+                                        {{#tags}}
+                                        <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}{{#isSelected}} is-selected{{/isSelected}}">{{name}}</a>
+                                        {{/tags}}
+                                    </div>
+                                    {{/tags.length}}
+                                    {{^tags.length}}<span class="muted mono-small">untagged</span>{{/tags.length}}
+                                </td>
                                 <td class="mono-small">{{mediaType}}</td>
                                 <td class="mono-small nowrap-cell">{{size}}</td>
-                                <td class="mono-small nowrap-cell">{{published}}</td>
+                                <td class="mono-small nowrap-cell">{{downloadCount}}</td>
+                                <td class="mono-small nowrap-cell">{{#published}}<time data-local datetime="{{iso}}">{{display}}</time>{{/published}}</td>
                             </tr>
                             {{/manifests}}
                         </tbody>
@@ -118,6 +144,7 @@
             <div class="rail-row"><span class="rail-label">Registry</span><span class="kv-val"><code>/v2/</code></span></div>
             <div class="rail-row"><span class="rail-label">Media type</span><span class="kv-val"><code>{{mediaType}}</code></span></div>
             {{#artifactType}}<div class="rail-row"><span class="rail-label">Artifact type</span><span class="kv-val">{{artifactType}}</span></div>{{/artifactType}}
+            <div class="rail-row"><span class="rail-label">Tagged versions</span><span class="kv-val mono-small">{{taggedVersionCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Tags</span><span class="kv-val mono-small">{{tagCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Manifests</span><span class="kv-val mono-small">{{manifestCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Credentials</span><span class="kv-val"><a href="/account/keys">API keys &rarr;</a></span></div>

@@ -1,4 +1,5 @@
-// browser pages for the OCI registry: searchable repositories, mutable tags, immutable manifests and pull instructions.
+// browser pages for the OCI registry: searchable repositories, consolidated tagged image versions, immutable manifests,
+// and pull instructions.
 
 import * as express from "express";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -10,22 +11,44 @@ import type {AuthorizationPolicy} from "@/core/auth/authorization-policy";
 import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads} from "@/core/stats/download-stats";
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
 import type {AuthController} from "@/http/auth/auth-controller";
+import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
+import * as timeViewModule from "@/http/pages/time-view";
+import type {TimeView} from "@/http/pages/time-view";
+import * as routeParams from "@/http/route-params";
 import {OciDeletionService} from "@/modules/oci/oci-deletion-service";
 import type {OciDeletionReport} from "@/modules/oci/oci-deletion-service";
-import {OciModule} from "@/modules/oci/oci-module";
 import {OciError} from "@/modules/oci/oci-error";
+import {OciModule} from "@/modules/oci/oci-module";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
 import type {OciCatalogTag, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
-import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
-import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
-import * as routeParams from "@/http/route-params";
 
 // =====================================================================================================================
 type OciSortOptionView = {
     label: string;
     url: string;
     isActive: boolean;
+};
+
+// =====================================================================================================================
+// one clickable tag pill rendered inside a consolidated image version row, repository list row, or header.
+type OciTagPillView = {
+    name: string;
+    url: string;
+    isLatestTag: boolean;
+    isShaTag: boolean;
+    isSelected: boolean;
+};
+
+// =====================================================================================================================
+// one consolidated tagged image version: a single manifest digest together with every active tag pointing to it.
+type OciTaggedVersion = {
+    manifest: OciManifestEntity;
+    tags: OciCatalogTag[];
+    primaryTag: OciCatalogTag;
+    hasLatestTag: boolean;
+    updatedAt: Date;
 };
 
 // =====================================================================================================================
@@ -36,8 +59,10 @@ type OciRepositoryRowView = {
     tagSummary: string;
     manifestSummary: string;
     downloadCount: string;
-    updated: string;
-    latestTag: string | null;
+    updated: TimeView | null;
+    latestTagPills: OciTagPillView[];
+    extraTagCount: number;
+    hasExtraTags: boolean;
     pullCommand: string;
 };
 
@@ -75,15 +100,15 @@ type OciReferenceOptionView = {
 };
 
 // =====================================================================================================================
-type OciTagRowView = {
-    name: string;
-    url: string;
+type OciTaggedVersionRowView = {
+    tags: OciTagPillView[];
     digest: string;
     shortDigest: string;
+    digestUrl: string;
+    size: string;
     downloadCount: string;
-    updated: string;
+    updated: TimeView | null;
     isCurrent: boolean;
-    isLatest: boolean;
 };
 
 // =====================================================================================================================
@@ -91,9 +116,11 @@ type OciManifestRowView = {
     digest: string;
     shortDigest: string;
     url: string;
+    tags: OciTagPillView[];
     mediaType: string;
     size: string;
-    published: string;
+    downloadCount: string;
+    published: TimeView | null;
     isCurrent: boolean;
 };
 
@@ -124,17 +151,19 @@ type OciRepositoryView = {
     repositoryName: string;
     reference: string;
     shortReference: string;
-    isLatest: boolean;
+    siblingTags: OciTagPillView[];
+    hasSiblingTags: boolean;
     description: string | null;
     totalDownloads: string;
-    referenceDownloads: string;
-    updated: string;
+    versionDownloads: string;
+    updated: TimeView | null;
     size: string;
     referenceOptions: OciReferenceOptionView[];
     hasReferences: boolean;
     isTagsDefault: boolean;
     isManifestsDefault: boolean;
-    tags: OciTagRowView[];
+    taggedVersions: OciTaggedVersionRowView[];
+    taggedVersionCount: number;
     manifests: OciManifestRowView[];
     annotations: OciAnnotationRowView[];
     annotationCount: number;
@@ -152,6 +181,8 @@ type OciRepositoryView = {
 // =====================================================================================================================
 type OciSortableRepository = {
     repository: OciRepositoryDetails;
+    taggedVersions: OciTaggedVersion[];
+    currentVersion: OciTaggedVersion | null;
     updatedAt: Date;
     totalDownloads: number;
 };
@@ -162,6 +193,28 @@ export class OciPageController {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // maximum number of tag pills shown inline for one repository on the /oci-ui overview table.
+    private static readonly MAX_INDEX_TAG_PILLS: number = 3;
+
+    // matches raw git-commit tags emitted by docker/metadata-action type=sha (such as "sha-96a97eb").
+    private static readonly SHA_TAG_REGEXP: RegExp = /^sha-[0-9a-f]{7,64}$/i;
+
+    // matches floating major or major.minor series aliases (such as "1" or "0.1") as opposed to full 3-part versions.
+    private static readonly SERIES_TAG_REGEXP: RegExp = /^v?\d+(?:\.\d+)?$/i;
+
+    // common floating branch or channel names that are secondary to immutable release/build version tags.
+    private static readonly FLOATING_CHANNEL_TAGS: ReadonlySet<string> = new Set([
+        "main",
+        "master",
+        "develop",
+        "dev",
+        "trunk",
+        "head",
+        "edge",
+        "nightly",
+        "canary",
+    ]);
+
     // user-readable explanations shown in browser banners when OCI repository deletion is refused.
     private static readonly DELETION_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
         ["oci_repository_has_downloads", "An OCI repository with recorded pulls cannot be deleted."],
@@ -176,6 +229,210 @@ export class OciPageController {
         const isAdministrator: boolean = actor.kind === "session_user" && actor.isAdmin;
         const isPublisher: boolean = actor.canWrite(OciModule.mount.resolve(repositoryName));
         const result: boolean = isAdministrator || isPublisher;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether a tag name is a raw commit-hash tag such as "sha-96a97eb".
+    private static isShaTag(tagName: string): boolean {
+        const result: boolean = OciPageController.SHA_TAG_REGEXP.test(tagName);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether a tag name is a floating branch, channel, or major/minor series alias rather than a concrete build tag.
+    private static isFloatingAliasTag(tagName: string): boolean {
+        const lower: string = tagName.toLowerCase();
+        const isChannel: boolean = OciPageController.FLOATING_CHANNEL_TAGS.has(lower);
+        const isSeries: boolean = OciPageController.SERIES_TAG_REGEXP.test(tagName);
+        const result: boolean = isChannel || isSeries;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // display rank for ordering tag pills left-to-right on a consolidated image version row:
+    // 0 = literal "latest" badge first, 1 = concrete version/release tags, 2 = branch/series aliases, 3 = sha-* tags.
+    private static tagDisplayRank(tagName: string): number {
+        let result: number;
+        if (tagName === "latest") {
+            result = 0;
+        }
+        else if (OciPageController.isShaTag(tagName)) {
+            result = 3;
+        }
+        else if (OciPageController.isFloatingAliasTag(tagName)) {
+            result = 2;
+        }
+        else {
+            result = 1;
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // pull-preference rank when choosing the default selected tag or Copy Pull command for an image version:
+    // prefers concrete version tags (e.g. "0.1.0-69-96a97eb" or "stable") over "latest", branch names, and "sha-*".
+    private static tagPrimaryRank(tagName: string): number {
+        let result: number;
+        if (tagName === "latest") {
+            result = 1;
+        }
+        else if (OciPageController.isShaTag(tagName)) {
+            result = 3;
+        }
+        else if (OciPageController.isFloatingAliasTag(tagName)) {
+            result = 2;
+        }
+        else {
+            result = 0;
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // orders tags left-to-right for pill rendering on one manifest version.
+    private static compareDisplayTags(left: OciCatalogTag, right: OciCatalogTag): number {
+        const rankDifference: number =
+            OciPageController.tagDisplayRank(left.name) - OciPageController.tagDisplayRank(right.name);
+        let result: number;
+        if (rankDifference !== 0) {
+            result = rankDifference;
+        }
+        else {
+            result = right.name.localeCompare(left.name, "en", {numeric: true});
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // orders tags by suitability as the primary pull/header reference for one manifest version.
+    private static comparePrimaryTags(left: OciCatalogTag, right: OciCatalogTag): number {
+        const rankDifference: number =
+            OciPageController.tagPrimaryRank(left.name) - OciPageController.tagPrimaryRank(right.name);
+        let result: number;
+        if (rankDifference !== 0) {
+            result = rankDifference;
+        }
+        else {
+            result = right.name.localeCompare(left.name, "en", {numeric: true});
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // consolidates a repository's active tags by manifest digest into one OciTaggedVersion per tagged image, ordered
+    // newest-first.
+    private static groupTaggedVersions(repository: OciRepositoryDetails): OciTaggedVersion[] {
+        const tagsByDigest: Map<string, OciCatalogTag[]> = new Map();
+        for (const tag of repository.tags) {
+            const existing: OciCatalogTag[] | undefined = tagsByDigest.get(tag.manifest.digest);
+            if (existing === undefined) {
+                tagsByDigest.set(tag.manifest.digest, [tag]);
+            }
+            else {
+                existing.push(tag);
+            }
+        }
+        const versions: OciTaggedVersion[] = [];
+        for (const groupTags of tagsByDigest.values()) {
+            const orderedTags: OciCatalogTag[] = groupTags.slice().sort(OciPageController.compareDisplayTags);
+            const primaryCandidates: OciCatalogTag[] = groupTags.slice().sort(OciPageController.comparePrimaryTags);
+            const primaryTag: OciCatalogTag = primaryCandidates[0];
+            const manifest: OciManifestEntity = primaryTag.manifest;
+            let newestTimestampMs: number = manifest.createdAt.getTime();
+            let hasLatestTag: boolean = false;
+            for (const tag of orderedTags) {
+                if (tag.name === "latest") {
+                    hasLatestTag = true;
+                }
+                const tagUpdatedMs: number = tag.updatedAt.getTime();
+                if (tagUpdatedMs > newestTimestampMs) {
+                    newestTimestampMs = tagUpdatedMs;
+                }
+            }
+            versions.push({
+                manifest,
+                tags: orderedTags,
+                primaryTag,
+                hasLatestTag,
+                updatedAt: new Date(newestTimestampMs),
+            });
+        }
+        versions.sort((left, right) => {
+            const timeDiff: number = right.updatedAt.getTime() - left.updatedAt.getTime();
+            let comparison: number;
+            if (timeDiff !== 0) {
+                comparison = timeDiff;
+            }
+            else if (left.hasLatestTag !== right.hasLatestTag) {
+                comparison = left.hasLatestTag ? -1 : 1;
+            }
+            else {
+                const createdDiff: number = right.manifest.createdAt.getTime() - left.manifest.createdAt.getTime();
+                if (createdDiff !== 0) {
+                    comparison = createdDiff;
+                }
+                else {
+                    comparison = right.primaryTag.name.localeCompare(left.primaryTag.name, "en", {numeric: true});
+                }
+            }
+            return comparison;
+        });
+        return versions;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // selects a repository's current tagged version: prefers the version carrying the literal "latest" tag when one
+    // exists, and otherwise falls back to the most recently updated tagged version.
+    private static selectCurrentVersion(taggedVersions: OciTaggedVersion[]): OciTaggedVersion | null {
+        const explicitLatest: OciTaggedVersion | undefined = taggedVersions.find((version) => version.hasLatestTag);
+        const result: OciTaggedVersion | null = explicitLatest ?? taggedVersions[0] ?? null;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // builds a clickable OciTagPillView linking to ?reference=<tag>.
+    private static toTagPillView(
+        repositoryName: string,
+        tagName: string,
+        selectedTagName: string | null,
+    ): OciTagPillView {
+        const repositoryPath: string = OciPageController.repositoryUrl(repositoryName);
+        const result: OciTagPillView = {
+            name: tagName,
+            url: `${repositoryPath}?reference=${encodeURIComponent(tagName)}`,
+            isLatestTag: tagName === "latest",
+            isShaTag: OciPageController.isShaTag(tagName),
+            isSelected: selectedTagName === tagName,
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // computes total pulls per manifest digest across all tags and direct-digest pulls of a repository.
+    private static downloadsByManifestDigest(
+        counts: PackageVersionDownloads[],
+        tags: OciCatalogTag[],
+    ): Map<string, number> {
+        const result: Map<string, number> = new Map();
+        const digestByTagName: Map<string, string> = new Map(tags.map((tag) => [tag.name, tag.manifest.digest]));
+        for (const entry of counts) {
+            if (entry.files.length > 0) {
+                for (const file of entry.files) {
+                    const previous: number = result.get(file.fileName) ?? 0;
+                    result.set(file.fileName, previous + file.downloadCount);
+                }
+            }
+            else {
+                const mappedDigest: string | undefined = entry.version.startsWith("sha256:")
+                    ? entry.version
+                    : digestByTagName.get(entry.version);
+                if (mappedDigest !== undefined) {
+                    const previous: number = result.get(mappedDigest) ?? 0;
+                    result.set(mappedDigest, previous + entry.downloadCount);
+                }
+            }
+        }
         return result;
     }
 
@@ -348,7 +605,8 @@ export class OciPageController {
         try {
             const query: string = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
             const requestedSort: string = typeof req.query.sort === "string" ? req.query.sort : "updated";
-            const activeSort: string = requestedSort === "name" || requestedSort === "downloads" ? requestedSort : "updated";
+            const activeSort: string =
+                requestedSort === "name" || requestedSort === "downloads" ? requestedSort : "updated";
             const data: OciIndexData = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
                 (entityManager: EntityManager) => this.readIndex(entityManager),
             );
@@ -362,20 +620,25 @@ export class OciPageController {
                 (repository) => repository.repositoryName.toLowerCase().includes(normalizedQuery),
             );
             const sortable: OciSortableRepository[] = matchingRepositories.map((repository) => {
-                const tagsByRecency: OciCatalogTag[] = repository.tags.slice().sort(
-                    (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime() || left.name.localeCompare(right.name),
-                );
-                const latestTag: OciCatalogTag | undefined = tagsByRecency[0];
-                const latestManifest: OciManifestEntity | undefined = repository.manifests[repository.manifests.length - 1];
-                const updatedAt: Date = latestTag?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
+                const taggedVersions: OciTaggedVersion[] = OciPageController.groupTaggedVersions(repository);
+                const currentVersion: OciTaggedVersion | null = OciPageController.selectCurrentVersion(taggedVersions);
+                const newestTaggedVersion: OciTaggedVersion | undefined = taggedVersions[0];
+                const latestManifest: OciManifestEntity | undefined =
+                    repository.manifests[repository.manifests.length - 1];
+                const updatedAt: Date =
+                    newestTaggedVersion?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
                 return {
                     repository,
+                    taggedVersions,
+                    currentVersion,
                     updatedAt,
                     totalDownloads: downloadsByRepository.get(repository.repositoryName) ?? 0,
                 };
             });
             if (activeSort === "name") {
-                sortable.sort((left, right) => left.repository.repositoryName.localeCompare(right.repository.repositoryName));
+                sortable.sort((left, right) =>
+                    left.repository.repositoryName.localeCompare(right.repository.repositoryName),
+                );
             }
             else if (activeSort === "downloads") {
                 sortable.sort((left, right) => right.totalDownloads - left.totalDownloads
@@ -386,11 +649,14 @@ export class OciPageController {
                     || left.repository.repositoryName.localeCompare(right.repository.repositoryName));
             }
             const registryHost: string = new URL(requestOrigin.originOf(req)).host;
-            const repositories: OciRepositoryRowView[] = sortable.map(
-                (entry) => this.repositoryRow(entry.repository, entry.totalDownloads, registryHost),
+            const repositories: OciRepositoryRowView[] = sortable.map((entry) =>
+                this.repositoryRow(entry, registryHost),
             );
             const dockerLoginCommand: string = `docker login ${registryHost}`;
-            const pushSetupSnippet: string = `${dockerLoginCommand}\ndocker tag my-app:1.0.0 ${registryHost}/team/my-app:1.0.0\ndocker push ${registryHost}/team/my-app:1.0.0`;
+            const pushSetupSnippet: string =
+                `${dockerLoginCommand}\n`
+                + `docker tag my-app:1.0.0 ${registryHost}/team/my-app:1.0.0\n`
+                + `docker push ${registryHost}/team/my-app:1.0.0`;
             const content: string = this.indexTemplate.render({
                 dockerLoginCommand,
                 pushSetupSnippet,
@@ -444,25 +710,34 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    private repositoryRow(repository: OciRepositoryDetails, downloadCount: number, registryHost: string): OciRepositoryRowView {
-        const tagsByRecency: OciCatalogTag[] = repository.tags.slice().sort(
-            (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime() || left.name.localeCompare(right.name),
-        );
-        const latestTag: OciCatalogTag | undefined = tagsByRecency[0];
+    private repositoryRow(entry: OciSortableRepository, registryHost: string): OciRepositoryRowView {
+        const repository: OciRepositoryDetails = entry.repository;
+        const currentVersion: OciTaggedVersion | null = entry.currentVersion;
         const latestManifest: OciManifestEntity | undefined = repository.manifests[repository.manifests.length - 1];
-        const updatedAt: Date = latestTag?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
-        const pullTarget: string = latestTag !== undefined
-            ? `${registryHost}/${repository.repositoryName}:${latestTag.name}`
-            : `${registryHost}/${repository.repositoryName}@${latestManifest?.digest ?? ""}`;
+        let pullTarget: string;
+        if (currentVersion !== null) {
+            pullTarget = `${registryHost}/${repository.repositoryName}:${currentVersion.primaryTag.name}`;
+        }
+        else {
+            pullTarget = `${registryHost}/${repository.repositoryName}@${latestManifest?.digest ?? ""}`;
+        }
+        const currentTags: OciCatalogTag[] = currentVersion?.tags ?? [];
+        const shownTags: OciCatalogTag[] = currentTags.slice(0, OciPageController.MAX_INDEX_TAG_PILLS);
+        const latestTagPills: OciTagPillView[] = shownTags.map((tag) =>
+            OciPageController.toTagPillView(repository.repositoryName, tag.name, null),
+        );
+        const extraTagCount: number = Math.max(0, currentTags.length - shownTags.length);
         const result: OciRepositoryRowView = {
             repositoryName: repository.repositoryName,
             url: OciPageController.repositoryUrl(repository.repositoryName),
-            description: OciPageController.descriptionOf(latestTag?.manifest ?? latestManifest),
+            description: OciPageController.descriptionOf(currentVersion?.manifest ?? latestManifest),
             tagSummary: OciPageController.countLabel(repository.tags.length, "tag"),
             manifestSummary: OciPageController.countLabel(repository.manifests.length, "manifest"),
-            downloadCount: downloadCount.toLocaleString("en-US"),
-            updated: updatedAt.toISOString().slice(0, 10),
-            latestTag: latestTag?.name ?? null,
+            downloadCount: entry.totalDownloads.toLocaleString("en-US"),
+            updated: timeViewModule.formatTime(entry.updatedAt),
+            latestTagPills,
+            extraTagCount,
+            hasExtraTags: extraTagCount > 0,
             pullCommand: `docker pull ${pullTarget}`,
         };
         return result;
@@ -496,23 +771,25 @@ export class OciPageController {
     // -----------------------------------------------------------------------------------------------------------------
     private async repository(req: express.Request, res: express.Response): Promise<void> {
         try {
-            const repositoryName: string = OciRepository.requireRepositoryName(routeParams.routeParam(req, "repositoryName"));
-            const data: OciRepositoryData = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.readRepository(entityManager, repositoryName),
+            const repositoryName: string = OciRepository.requireRepositoryName(
+                routeParams.routeParam(req, "repositoryName"),
             );
+            const data: OciRepositoryData = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+                .transactional((entityManager: EntityManager) => this.readRepository(entityManager, repositoryName));
             if (data.repository === null) {
                 res.status(404).send("OCI repository not found.");
             }
             else {
                 const repository: OciRepositoryDetails = data.repository;
-                const tagsByRecency: OciCatalogTag[] = repository.tags.slice().sort(
-                    (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime() || left.name.localeCompare(right.name),
-                );
-                const latestTag: OciCatalogTag | undefined = tagsByRecency[0];
-                const latestManifest: OciManifestEntity | undefined = repository.manifests[repository.manifests.length - 1];
+                const taggedVersions: OciTaggedVersion[] = OciPageController.groupTaggedVersions(repository);
+                const currentVersion: OciTaggedVersion | null = OciPageController.selectCurrentVersion(taggedVersions);
+                const latestManifest: OciManifestEntity | undefined =
+                    repository.manifests[repository.manifests.length - 1];
                 const requestedReference: string = typeof req.query.reference === "string" ? req.query.reference : "";
-                const reference: string = requestedReference || latestTag?.name || latestManifest?.digest || "";
-                const selectedTag: OciCatalogTag | null = repository.tags.find((tag) => tag.name === reference) ?? null;
+                const reference: string =
+                    requestedReference || currentVersion?.primaryTag.name || latestManifest?.digest || "";
+                const selectedTag: OciCatalogTag | null =
+                    repository.tags.find((tag) => tag.name === reference) ?? null;
                 const selectedManifest: OciManifestEntity | null = selectedTag?.manifest
                     ?? repository.manifests.find((manifest) => manifest.digest === reference)
                     ?? null;
@@ -522,74 +799,109 @@ export class OciPageController {
                 else {
                     const registryHost: string = new URL(requestOrigin.originOf(req)).host;
                     const imageReference: string = `${registryHost}/${repositoryName}`;
-                    const countsByReference: Map<string, number> = new Map(
-                        data.counts.map((count) => [count.version, count.downloadCount]),
+                    const downloadsByDigest: Map<string, number> = OciPageController.downloadsByManifestDigest(
+                        data.counts,
+                        repository.tags,
                     );
                     const totalDownloads: number = data.counts.reduce((sum, count) => sum + count.downloadCount, 0);
-                    const selectedDate: Date = selectedTag?.updatedAt ?? selectedManifest.createdAt;
+                    const selectedTaggedVersion: OciTaggedVersion | null = taggedVersions.find(
+                        (version) => version.manifest.digest === selectedManifest.digest,
+                    ) ?? null;
+                    const selectedDate: Date =
+                        selectedTaggedVersion?.updatedAt ?? selectedTag?.updatedAt ?? selectedManifest.createdAt;
                     const manifestsByRecency: OciManifestEntity[] = repository.manifests.slice().reverse();
                     let pullByTag: string | null = null;
                     if (selectedTag !== null) {
                         pullByTag = `docker pull ${imageReference}:${selectedTag.name}`;
                     }
+                    const selectedTagName: string | null = selectedTag?.name ?? null;
+                    const siblingTags: OciTagPillView[] = (selectedTaggedVersion?.tags ?? [])
+                        .filter((tag) => tag.name !== selectedTagName)
+                        .map((tag) => OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName));
                     const annotations: OciAnnotationRowView[] = OciPageController.annotationRows(selectedManifest);
-                    const tagOptions: OciReferenceOptionView[] = tagsByRecency.map((tag) => ({
-                        label: `tag: ${tag.name}${tag === latestTag ? " (latest)" : ""}`,
-                        url: `${OciPageController.repositoryUrl(repositoryName)}?reference=${encodeURIComponent(tag.name)}`,
-                        isCurrent: tag === selectedTag,
-                    }));
+                    const repositoryBaseUrl: string = OciPageController.repositoryUrl(repositoryName);
+                    const tagOptions: OciReferenceOptionView[] = taggedVersions.flatMap((version) =>
+                        version.tags.map((tag) => {
+                            const hasLatestSibling: boolean = version.hasLatestTag && tag.name !== "latest";
+                            const suffix: string = hasLatestSibling ? " (latest)" : "";
+                            return {
+                                label: `tag: ${tag.name}${suffix}`,
+                                url: `${repositoryBaseUrl}?reference=${encodeURIComponent(tag.name)}`,
+                                isCurrent: tag === selectedTag,
+                            };
+                        }),
+                    );
                     const manifestOptions: OciReferenceOptionView[] = manifestsByRecency.map((manifest) => ({
                         label: `manifest: ${OciPageController.shortDigest(manifest.digest)}`,
-                        url: `${OciPageController.repositoryUrl(repositoryName)}?reference=${encodeURIComponent(manifest.digest)}`,
+                        url: `${repositoryBaseUrl}?reference=${encodeURIComponent(manifest.digest)}`,
                         isCurrent: selectedTag === null && manifest === selectedManifest,
                     }));
                     const referenceOptions: OciReferenceOptionView[] = [...tagOptions, ...manifestOptions];
-                    const hasTags: boolean = repository.tags.length > 0;
+                    const hasTags: boolean = taggedVersions.length > 0;
                     const fullReference: string = selectedTag?.name ?? selectedManifest.digest;
-                    const shortReference: string = selectedTag !== null
-                        ? selectedTag.name
-                        : OciPageController.shortDigest(selectedManifest.digest);
+                    let shortReference: string;
+                    if (selectedTag !== null) {
+                        shortReference = selectedTag.name;
+                    }
+                    else {
+                        shortReference = OciPageController.shortDigest(selectedManifest.digest);
+                    }
                     let deletion: OciDeletionView | null = null;
                     if (this.authorizationPolicy.canViewAdministration(req.auth)) {
                         deletion = {
-                            deleteUrl: `${OciPageController.repositoryUrl(repositoryName)}/delete`,
+                            deleteUrl: `${repositoryBaseUrl}/delete`,
                             repositoryName,
                             csrfToken: req.loginSession?.csrfToken ?? "",
                         };
                     }
+                    const versionByDigest: Map<string, OciTaggedVersion> = new Map(
+                        taggedVersions.map((version) => [version.manifest.digest, version]),
+                    );
+                    const selectedManifestDownloads: number = downloadsByDigest.get(selectedManifest.digest) ?? 0;
                     const content: string = this.repositoryTemplate.render({
                         repositoryName,
                         reference: fullReference,
                         shortReference,
-                        isLatest: selectedTag !== null && selectedTag === latestTag,
+                        siblingTags,
+                        hasSiblingTags: siblingTags.length > 0,
                         description: OciPageController.descriptionOf(selectedManifest),
                         totalDownloads: totalDownloads.toLocaleString("en-US"),
-                        referenceDownloads: (countsByReference.get(reference) ?? 0).toLocaleString("en-US"),
-                        updated: selectedDate.toISOString().slice(0, 10),
+                        versionDownloads: selectedManifestDownloads.toLocaleString("en-US"),
+                        updated: timeViewModule.formatTime(selectedDate),
                         size: OciPageController.formatSize(selectedManifest.size),
                         referenceOptions,
                         hasReferences: referenceOptions.length > 0,
                         isTagsDefault: hasTags,
                         isManifestsDefault: !hasTags,
-                        tags: tagsByRecency.map((tag) => ({
-                            name: tag.name,
-                            url: `${OciPageController.repositoryUrl(repositoryName)}?reference=${encodeURIComponent(tag.name)}`,
-                            digest: tag.manifest.digest,
-                            shortDigest: OciPageController.shortDigest(tag.manifest.digest),
-                            downloadCount: (countsByReference.get(tag.name) ?? 0).toLocaleString("en-US"),
-                            updated: tag.updatedAt.toISOString().slice(0, 10),
-                            isCurrent: tag === selectedTag,
-                            isLatest: tag === latestTag,
+                        taggedVersions: taggedVersions.map((version) => ({
+                            tags: version.tags.map((tag) =>
+                                OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName),
+                            ),
+                            digest: version.manifest.digest,
+                            shortDigest: OciPageController.shortDigest(version.manifest.digest),
+                            digestUrl: `${repositoryBaseUrl}?reference=${encodeURIComponent(version.manifest.digest)}`,
+                            size: OciPageController.formatSize(version.manifest.size),
+                            downloadCount: (downloadsByDigest.get(version.manifest.digest) ?? 0).toLocaleString("en-US"),
+                            updated: timeViewModule.formatTime(version.updatedAt),
+                            isCurrent: version.manifest.digest === selectedManifest.digest,
                         })),
-                        manifests: manifestsByRecency.map((manifest) => ({
-                            digest: manifest.digest,
-                            shortDigest: OciPageController.shortDigest(manifest.digest),
-                            url: `${OciPageController.repositoryUrl(repositoryName)}?reference=${encodeURIComponent(manifest.digest)}`,
-                            mediaType: manifest.mediaType,
-                            size: OciPageController.formatSize(manifest.size),
-                            published: manifest.createdAt.toISOString().slice(0, 10),
-                            isCurrent: manifest === selectedManifest,
-                        })),
+                        taggedVersionCount: taggedVersions.length,
+                        manifests: manifestsByRecency.map((manifest) => {
+                            const manifestTags: OciCatalogTag[] = versionByDigest.get(manifest.digest)?.tags ?? [];
+                            return {
+                                digest: manifest.digest,
+                                shortDigest: OciPageController.shortDigest(manifest.digest),
+                                url: `${repositoryBaseUrl}?reference=${encodeURIComponent(manifest.digest)}`,
+                                tags: manifestTags.map((tag) =>
+                                    OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName),
+                                ),
+                                mediaType: manifest.mediaType,
+                                size: OciPageController.formatSize(manifest.size),
+                                downloadCount: (downloadsByDigest.get(manifest.digest) ?? 0).toLocaleString("en-US"),
+                                published: timeViewModule.formatTime(manifest.createdAt),
+                                isCurrent: manifest === selectedManifest,
+                            };
+                        }),
                         annotations,
                         annotationCount: annotations.length,
                         pullByTag,
@@ -668,7 +980,8 @@ export class OciPageController {
             this.recordRepositoryDeleted(req, res, report, 303);
             const tagSummary: string = OciPageController.countLabel(report.deletedTagCount, "tag");
             const manifestSummary: string = OciPageController.countLabel(report.deletedManifestCount, "manifest");
-            const notice: string = `Deleted OCI repository ${report.repositoryName} (${tagSummary}, ${manifestSummary}).`;
+            const notice: string =
+                `Deleted OCI repository ${report.repositoryName} (${tagSummary}, ${manifestSummary}).`;
             res.redirect(303, `/oci-ui?notice=${encodeURIComponent(notice)}`);
         }
         catch (error: unknown) {

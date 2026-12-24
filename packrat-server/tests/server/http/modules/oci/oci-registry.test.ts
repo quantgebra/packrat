@@ -476,6 +476,90 @@ describe("OCI distribution registry", () => {
         await browser.get("/oci-ui/repository/INVALID").expect(400);
     });
 
+    it("consolidates multiple tags per manifest digest into one row with full timestamps and prioritizes version tags over sha aliases", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(
+            testServer.app,
+            {loginName: "oci-consolidated-browser"},
+        );
+        const mediaType: string = "application/vnd.oci.image.manifest.v1+json";
+
+        // publish build 68 with version + sha tags
+        const olderManifest: unknown = {
+            schemaVersion: 2,
+            mediaType,
+            annotations: {"org.opencontainers.image.revision": "4574ea7"},
+            layers: [],
+        };
+        const olderDigest: string = await publishManifest(
+            testServer.app,
+            key,
+            "bearpond",
+            "0.1.0-68-4574ea7",
+            olderManifest,
+            mediaType,
+        );
+        await publishManifest(testServer.app, key, "bearpond", "sha-4574ea7", olderManifest, mediaType);
+
+        // publish build 69 in CI tag push order: version first, then main, latest, and sha-* last
+        const newerManifest: unknown = {
+            schemaVersion: 2,
+            mediaType,
+            annotations: {"org.opencontainers.image.revision": "96a97eb"},
+            layers: [],
+        };
+        const newerDigest: string = await publishManifest(
+            testServer.app,
+            key,
+            "bearpond",
+            "0.1.0-69-96a97eb",
+            newerManifest,
+            mediaType,
+        );
+        await publishManifest(testServer.app, key, "bearpond", "main", newerManifest, mediaType);
+        await publishManifest(testServer.app, key, "bearpond", "latest", newerManifest, mediaType);
+        await publishManifest(testServer.app, key, "bearpond", "sha-96a97eb", newerManifest, mediaType);
+
+        // /oci-ui overview shows full <time data-local> timestamps, 6 tags · 2 manifests, and pulls the concrete version tag
+        const indexPage: request.Response = await browser.get("/oci-ui").expect(200);
+        expect(indexPage.text).toContain("6 tags · 2 manifests");
+        expect(indexPage.text).toContain("/bearpond:0.1.0-69-96a97eb\"");
+        expect(indexPage.text).toContain("<time data-local datetime=\"");
+        expect(indexPage.text).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
+
+        // /oci-ui/repository/bearpond defaults to 0.1.0-69-96a97eb (not sha-96a97eb) and groups 6 tags into 2 version rows
+        const repoPage: request.Response = await browser.get("/oci-ui/repository/bearpond").expect(200);
+        expect(repoPage.text).toContain("/bearpond:0.1.0-69-96a97eb</pre>");
+        expect(repoPage.text).toContain("Tagged versions <span class=\"tab-count\">2</span>");
+        expect(repoPage.text).toContain("<span class=\"rail-label\">Tagged versions</span><span class=\"kv-val mono-small\">2</span>");
+        expect(repoPage.text).toContain("<span class=\"rail-label\">Tags</span><span class=\"kv-val mono-small\">6</span>");
+        expect(repoPage.text).toContain("<span class=\"rail-label\">Manifests</span><span class=\"kv-val mono-small\">2</span>");
+        expect(repoPage.text).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
+
+        // extract the Tagged versions table panel and verify each manifest digest appears once and pills are ordered
+        // [latest] -> [0.1.0-69-96a97eb] -> [main] -> [sha-96a97eb]
+        const taggedPanelMatch: RegExpExecArray | null =
+            /<div class="tab-panel tab-tags">([\s\S]*?)<\/div>\s*<div class="tab-panel tab-manifests">/.exec(
+                repoPage.text,
+            );
+        expect(taggedPanelMatch).not.toBeNull();
+        const taggedPanelHtml: string = taggedPanelMatch?.[1] ?? "";
+        const newerDigestOccurrences: number = taggedPanelHtml.split(`data-copy-text="${newerDigest}"`).length - 1;
+        const olderDigestOccurrences: number = taggedPanelHtml.split(`data-copy-text="${olderDigest}"`).length - 1;
+        expect(newerDigestOccurrences).toBe(1);
+        expect(olderDigestOccurrences).toBe(1);
+
+        const latestPillIndex: number = taggedPanelHtml.indexOf("is-latest\">latest</a>");
+        const versionPillIndex: number = taggedPanelHtml.indexOf(">0.1.0-69-96a97eb</a>");
+        const mainPillIndex: number = taggedPanelHtml.indexOf(">main</a>");
+        const shaPillIndex: number = taggedPanelHtml.indexOf("is-muted\">sha-96a97eb</a>");
+        expect(latestPillIndex).toBeGreaterThan(-1);
+        expect(versionPillIndex).toBeGreaterThan(latestPillIndex);
+        expect(mainPillIndex).toBeGreaterThan(versionPillIndex);
+        expect(shaPillIndex).toBeGreaterThan(mainPillIndex);
+    });
+
     it("keeps repository access records separate while sharing equal blob bytes", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
         const teamKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase, "team-only", ["/oci/main/team"]);

@@ -54,7 +54,7 @@
         <thead>
             <tr>
                 <th>Repository &amp; Description</th>
-                <th>Latest Tag</th>
+                <th>Latest Version</th>
                 <th>Tags &amp; Manifests</th>
                 <th>Updated</th>
                 <th class="cell-right">Pulls</th>
@@ -68,12 +68,19 @@
                     <a class="pkg-link" href="{{url}}">{{repositoryName}}</a>
                     {{#description}}<div class="pkg-summary-line">{{description}}</div>{{/description}}
                 </td>
-                <td class="nowrap-cell">
-                    {{#latestTag}}<span class="badge">{{.}}</span>{{/latestTag}}
-                    {{^latestTag}}<span class="badge tag">untagged</span>{{/latestTag}}
+                <td>
+                    {{#latestTagPills.length}}
+                    <div class="oci-tag-list">
+                        {{#latestTagPills}}
+                        <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}">{{name}}</a>
+                        {{/latestTagPills}}
+                        {{#hasExtraTags}}<span class="badge tag">+{{extraTagCount}}</span>{{/hasExtraTags}}
+                    </div>
+                    {{/latestTagPills.length}}
+                    {{^latestTagPills.length}}<span class="badge tag">untagged</span>{{/latestTagPills.length}}
                 </td>
                 <td class="mono-small nowrap-cell">{{tagSummary}} · {{manifestSummary}}</td>
-                <td class="mono-small nowrap-cell">{{updated}}</td>
+                <td class="mono-small nowrap-cell">{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</td>
                 <td class="cell-right mono-small"><strong>{{downloadCount}}</strong></td>
                 <td class="cell-right">
                     <button class="button small" type="button" data-copy-text="{{pullCommand}}">Copy pull</button>

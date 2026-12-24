@@ -979,6 +979,58 @@ textarea:focus {
     border-color: var(--border);
 }
 
+.oci-tag-list {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.oci-tag-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font: 600 11.5px/1.35 var(--font-mono);
+    white-space: nowrap;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    text-decoration: none;
+    transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.oci-tag-pill:hover {
+    border-color: var(--accent);
+    text-decoration: none;
+}
+
+.oci-tag-pill.is-latest {
+    color: var(--success);
+    background: var(--success-bg);
+    border-color: var(--success-border);
+}
+
+.oci-tag-pill.is-latest:hover {
+    border-color: var(--success);
+}
+
+.oci-tag-pill.is-muted {
+    color: var(--text-secondary);
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    font-weight: 500;
+}
+
+.oci-tag-pill.is-muted:hover {
+    border-color: var(--muted);
+    background: var(--surface-hover);
+}
+
+.oci-tag-pill.is-selected {
+    box-shadow: 0 0 0 1.5px currentColor;
+}
+
 .badge.status-dot::before {
     content: "";
     width: 6px;
