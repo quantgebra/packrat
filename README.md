@@ -111,7 +111,9 @@ docker compose -f docker/compose.yaml logs packrat
 ```
 
 The first administrator's link is in the log. Everything PackRat keeps is under `/data`, which the example mounts from
-`docker/data`. On Linux, create a bind-mounted data directory with the fixed container user's ownership first:
+`docker/data`. The container never runs as `root`: it defaults to `10002:10002` (`PACKRAT_UID=10002`,
+`PACKRAT_GID=10002`), and you can override `PACKRAT_UID` and `PACKRAT_GID` at deployment time to run as any host system
+user. On Linux, create a bind-mounted data directory owned by your chosen `PACKRAT_UID:PACKRAT_GID` first:
 
 ```sh
 sudo install -d -o 10002 -g 10002 -m 750 docker/data

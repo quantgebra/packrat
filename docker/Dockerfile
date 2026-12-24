@@ -23,8 +23,11 @@ RUN if [ -n "$BUILD_VERSION" ]; then \
 # the runtime stage holds the compiled server, its production dependencies, and the files it serves
 FROM node:24-bookworm-slim AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tini \
+    && apt-get install -y --no-install-recommends tini libnss-wrapper \
     && rm -rf /var/lib/apt/lists/* \
+    && nss_so="$(echo /usr/lib/*-linux-gnu/libnss_wrapper.so)" \
+    && test -f "$nss_so" \
+    && ln -sf "$nss_so" /usr/local/lib/libnss_wrapper.so \
     && groupadd --gid 10002 packrat \
     && useradd --uid 10002 --gid 10002 --create-home --shell /usr/sbin/nologin packrat \
     && mkdir -p /data \
@@ -41,6 +44,8 @@ RUN pnpm install --prod --frozen-lockfile --filter @quantgebra/packrat-server...
 COPY --from=build /workspace/packrat-server/dist packrat-server/dist
 COPY packrat-server/ui packrat-server/ui
 COPY packrat-server/docs packrat-server/docs
+COPY docker/entrypoint.sh /workspace/entrypoint.sh
+RUN chmod 0755 /workspace/entrypoint.sh && chmod -R a+rX /workspace
 
 ENV NODE_ENV=production \
     HOME=/tmp \
@@ -55,5 +60,5 @@ WORKDIR /workspace/packrat-server
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:3000/health').then((response) => { if (!response.ok) { process.exit(1); } }).catch(() => process.exit(1));"]
 
-ENTRYPOINT ["tini", "--"]
+ENTRYPOINT ["tini", "--", "/workspace/entrypoint.sh"]
 CMD ["node", "dist/main.js"]

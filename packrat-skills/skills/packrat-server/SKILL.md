@@ -50,8 +50,8 @@ pnpm --filter @quantgebra/packrat-server start
 
 ### Docker & Docker Compose (`docker/`)
 
-- Runs unprivileged as user/group `packrat` (**uid `10002`, gid `10002`**) with `tini` as PID 1 and `/data` as the single persistent volume.
-- On Linux hosts, create the bind-mounted directory owned by `10002:10002` before starting Compose:
+- Runs unprivileged (never `root`) with `tini` as PID 1 and `/data` as the single persistent volume. Defaults to **uid `10002`, gid `10002`**, and supports any deployment-time host `UID:GID` via `PACKRAT_UID` and `PACKRAT_GID` (`user: "${PACKRAT_UID:-10002}:${PACKRAT_GID:-10002}"` in `compose.yaml`, backed by `libnss_wrapper` in `/workspace/entrypoint.sh`).
+- On Linux hosts, create the bind-mounted directory owned by your chosen `PACKRAT_UID:PACKRAT_GID` (`10002:10002` by default) before starting Compose:
   ```bash
   sudo install -d -o 10002 -g 10002 -m 750 docker/data
   docker compose -f docker/compose.yaml up -d

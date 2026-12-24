@@ -12,6 +12,8 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     image: ${PACKRAT_IMAGE:-packrat:local}
+    # runs unprivileged as the configured host UID:GID (defaulting to 10002:10002 so existing deployments need no change)
+    user: "${PACKRAT_UID:-10002}:${PACKRAT_GID:-10002}"
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PACKRAT_HOST_PORT:-3000}:3000"
