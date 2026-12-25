@@ -4,6 +4,8 @@
 
 import * as express from "express";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
 import type {AuthController} from "@/http/auth/auth-controller";
 import {NpmModule} from "@/modules/npm/npm-module";
@@ -99,6 +101,7 @@ type NpmPackageView = {
     githubCommit: string | null;
     shortCommit: string | null;
     githubRepo: string | null;
+    provenance: ProvenanceView;
     versionCount: number;
 };
 
@@ -440,7 +443,8 @@ export class NpmPageController {
         const registry: string = `${requestOrigin.originOf(req)}${NpmModule.mount.path}/`;
         const registryKey: string = selected.packageName.scope !== null ? `@${selected.packageName.scope}:registry` : "registry";
         const dependencyCount: number = details.dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
-        const githubCommit: string | null = selected.published.source.githubCommit ?? null;
+        const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selected.published.source);
+        const githubCommit: string | null = provenance.commitSha;
         const shortIntegrity: string = selected.integrity.length > 26
             ? `${selected.integrity.slice(0, 22)}…`
             : selected.integrity;
@@ -471,8 +475,9 @@ export class NpmPageController {
             repositoryUrl: details.repositoryUrl,
             keywords: details.keywords.length > 0 ? details.keywords.join(", ") : null,
             githubCommit,
-            shortCommit: githubCommit ? githubCommit.slice(0, 8) : null,
-            githubRepo: selected.published.source.githubRepo ?? null,
+            shortCommit: provenance.shortCommitSha,
+            githubRepo: provenance.repoUrl,
+            provenance,
             versionCount: newestFirst.length,
         };
         return result;

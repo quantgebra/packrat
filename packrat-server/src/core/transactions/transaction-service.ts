@@ -8,6 +8,7 @@ import type {EntityManager} from "@mikro-orm/sql";
 import {Actor} from "@/core/auth/actor";
 import {GitHubTraceability} from "@/core/transactions/github-traceability";
 import {TransactionError, Transaction, TransactionFile, TransactionGroup} from "@/core/transactions/transaction";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import type {AcceptedUpload, IncomingFile, TransactionPublisher} from "@/core/transactions/transaction-publisher";
 import type {Mount} from "@/core/namespace/mount";
 import type {TransactionStore} from "@/core/transactions/transaction-store";
@@ -41,6 +42,40 @@ export class TransactionService {
         if (!actor.canWrite(namespacePath)) {
             throw new TransactionError(403, "upload_forbidden", [`This key may not publish to ${namespacePath}.`]);
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // parse a JSON body carrying provenance fields, requiring at least one field when isRequired is true.
+    private static parseSourceBody(body: unknown, isRequired: boolean): TransactionSource | null {
+        let result: TransactionSource | null = null;
+        const fields: {
+            githubCommit?: unknown;
+            githubRepo?: unknown;
+            buildUrl?: unknown;
+            buildLabel?: unknown;
+        } = typeof body === "object" && body !== null ? body : {};
+        const hasCommitOrRepo: boolean = fields.githubCommit !== undefined || fields.githubRepo !== undefined;
+        const hasBuildFields: boolean = fields.buildUrl !== undefined || fields.buildLabel !== undefined;
+        const hasAnyField: boolean = hasCommitOrRepo || hasBuildFields;
+        if (!hasAnyField) {
+            if (isRequired) {
+                throw new TransactionError(
+                    400,
+                    "invalid_request",
+                    ["Give githubCommit, githubRepo, buildUrl, or buildLabel."],
+                );
+            }
+        }
+        else {
+            const source: GitHubTraceability = new GitHubTraceability(
+                fields.githubCommit,
+                fields.githubRepo,
+                fields.buildUrl,
+                fields.buildLabel,
+            );
+            result = source.toTransactionSource();
+        }
+        return result;
     }
 
     // =================================================================================================================
@@ -101,9 +136,13 @@ export class TransactionService {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // a transaction is opened empty; what it may contain is decided write by write.
-    begin(entityManager: EntityManager, actor: Actor): Transaction {
+    // a transaction opens with no files and optional initial build provenance; what it may contain is decided write by write.
+    begin(entityManager: EntityManager, actor: Actor, initialSourceBody?: unknown): Transaction {
         const result: Transaction = Transaction.create(TransactionService.ownerIdOf(actor), actor.label());
+        const initialSource: TransactionSource | null = TransactionService.parseSourceBody(initialSourceBody, false);
+        if (initialSource !== null) {
+            result.updateSource(initialSource);
+        }
         this.transactionStore.create(entityManager, result);
         return result;
     }
@@ -128,8 +167,29 @@ export class TransactionService {
             throw new TransactionError(400, "invalid_file_name");
         }
         const accepted: AcceptedUpload = await transactionPublisher.inspect(entityManager, transaction, mount, file, this.transactionStore);
+        let mergedSource: TransactionSource | null = null;
+        if (accepted.defaultSource !== undefined) {
+            const current: TransactionSource = transaction.source;
+            const defaultsToApply: TransactionSource = {
+                ...(current.githubCommit === undefined && accepted.defaultSource.githubCommit !== undefined
+                    ? {githubCommit: accepted.defaultSource.githubCommit}
+                    : {}),
+                ...(current.githubRepo === undefined && accepted.defaultSource.githubRepo !== undefined
+                    ? {githubRepo: accepted.defaultSource.githubRepo}
+                    : {}),
+            };
+            if (GitHubTraceability.hasAnyField(defaultsToApply)) {
+                mergedSource = defaultsToApply;
+            }
+        }
         if (file.source !== undefined) {
-            transaction.updateSource(file.source);
+            mergedSource = {
+                ...(mergedSource ?? {}),
+                ...file.source,
+            };
+        }
+        if (mergedSource !== null) {
+            transaction.updateSource(mergedSource);
             await this.transactionStore.save(entityManager, transaction);
         }
 
@@ -167,16 +227,10 @@ export class TransactionService {
     async updateSource(entityManager: EntityManager, id: string, actor: Actor, body: unknown): Promise<Transaction> {
         const result: Transaction = await this.owned(entityManager, id, actor);
         this.requireOpen(result);
-        const fields: {githubCommit?: unknown; githubRepo?: unknown} = typeof body === "object" && body !== null ? body : {};
-        const isNothingGiven: boolean = fields.githubCommit === undefined && fields.githubRepo === undefined;
-        if (isNothingGiven) {
-            throw new TransactionError(400, "invalid_request", ["Give githubCommit, githubRepo, or both."]);
+        const parsedSource: TransactionSource | null = TransactionService.parseSourceBody(body, true);
+        if (parsedSource !== null) {
+            result.updateSource(parsedSource);
         }
-        const source: GitHubTraceability = new GitHubTraceability(fields.githubCommit, fields.githubRepo);
-        result.updateSource({
-            ...(source.githubCommit ? {githubCommit: source.githubCommit} : {}),
-            ...(source.githubRepo ? {githubRepo: source.githubRepo} : {}),
-        });
         await this.transactionStore.save(entityManager, result);
         return result;
     }

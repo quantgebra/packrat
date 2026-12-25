@@ -1,6 +1,8 @@
 // this describes what the Maven page templates in views/maven are filled from. Templates only interpolate escaped
 // values and iterate prepared lists; every decision about what appears is made by MavenPageController.
 
+import type {ProvenanceView} from "@/http/pages/provenance-view";
+
 // =====================================================================================================================
 // one repository tab shown at the top of the Maven package listing.
 export type MavenRepositoryTabView = {
@@ -128,6 +130,7 @@ export type MavenPackageView = {
     projectUrl: string | null;
     scmUrl: string | null;
     licenseText: string | null;
+    provenance: ProvenanceView;
     repoUrl: string | null;
     commitSha: string | null;
     shortCommitSha: string | null;

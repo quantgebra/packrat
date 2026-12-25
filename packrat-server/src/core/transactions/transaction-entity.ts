@@ -12,6 +12,8 @@ export type TransactionEntityInput = {
     status: string;
     githubCommit: string | null;
     githubRepo: string | null;
+    buildUrl: string | null;
+    buildLabel: string | null;
     createdAt: Date;
     expiresAt: Date;
     committedAt: Date | null;
@@ -19,7 +21,10 @@ export type TransactionEntityInput = {
 
 // =====================================================================================================================
 // what of a transaction changes after it is opened.
-export type TransactionEntityState = Pick<TransactionEntityInput, "status" | "githubCommit" | "githubRepo" | "committedAt">;
+export type TransactionEntityState = Pick<
+    TransactionEntityInput,
+    "status" | "githubCommit" | "githubRepo" | "buildUrl" | "buildLabel" | "committedAt"
+>;
 
 // =====================================================================================================================
 export class TransactionEntity {
@@ -96,6 +101,10 @@ export class TransactionEntity {
     githubCommit: string | null;
     // the GitHub repository holding that commit.
     githubRepo: string | null;
+    // the HTTPS URL of the CI build run that produced the files.
+    buildUrl: string | null;
+    // optional short display label for the CI build run.
+    buildLabel: string | null;
     // when it was opened.
     readonly createdAt: Date;
     // when it expires unless committed.
@@ -111,6 +120,8 @@ export class TransactionEntity {
         this.status = input.status;
         this.githubCommit = input.githubCommit;
         this.githubRepo = input.githubRepo;
+        this.buildUrl = input.buildUrl;
+        this.buildLabel = input.buildLabel;
         this.createdAt = input.createdAt;
         this.expiresAt = input.expiresAt;
         this.committedAt = input.committedAt;
@@ -122,6 +133,8 @@ export class TransactionEntity {
         this.status = state.status;
         this.githubCommit = state.githubCommit;
         this.githubRepo = state.githubRepo;
+        this.buildUrl = state.buildUrl;
+        this.buildLabel = state.buildLabel;
         this.committedAt = state.committedAt;
     }
 }
@@ -152,6 +165,14 @@ export const TransactionEntitySchema: EntitySchema<TransactionEntity> = new Enti
         },
         githubRepo: {
             type: "text",
+            nullable: true,
+        },
+        buildUrl: {
+            type: "text",
+            nullable: true,
+        },
+        buildLabel: {
+            type: "string",
             nullable: true,
         },
         createdAt: {

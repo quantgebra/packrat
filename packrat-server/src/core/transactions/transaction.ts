@@ -33,6 +33,10 @@ export type TransactionSource = {
     githubCommit?: string;
     // the GitHub repository holding that commit.
     githubRepo?: string;
+    // the HTTPS URL of the CI build or workflow run that produced the files.
+    buildUrl?: string;
+    // optional short display label for the CI build run.
+    buildLabel?: string;
 };
 
 // =====================================================================================================================
@@ -120,6 +124,8 @@ export class Transaction {
     private static readonly sourceSchema = z.object({
         githubCommit: z.string().optional(),
         githubRepo: z.string().optional(),
+        buildUrl: z.string().optional(),
+        buildLabel: z.string().optional(),
     });
     static readonly schema = z.object({
         schema: z.literal("packrat.v1.transaction"),

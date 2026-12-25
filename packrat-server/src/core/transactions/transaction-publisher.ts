@@ -25,6 +25,8 @@ export type AcceptedUpload = {
     package: PackageVersion;
     // other staged files, relative to the same mount, that this file makes stale, such as old checksums.
     invalidate?: string[];
+    // default provenance parsed from a package declaration (such as buildinfo.json), applied only when unset on the transaction.
+    defaultSource?: TransactionSource;
 };
 
 // =====================================================================================================================

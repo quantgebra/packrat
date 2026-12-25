@@ -60,10 +60,7 @@ repositories {
 Maven deploys multiple files (`.pom`, `.jar`, `-sources.jar`, `.sha1`, `.md5`, `.sha256`, `.sha512`) one `PUT` at a time. Deploying into a transaction URL stages every file and verifies all checksums atomically on commit:
 
 ```bash
-TXN_ID=$(packrat --server https://packrat.example transaction start)
-packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
-  --github-repo "https://github.com/$GITHUB_REPOSITORY" \
-  --github-commit "$GITHUB_SHA"
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
 
 mvn -B -s packrat-settings.xml deploy \
   -DskipTests \
@@ -96,6 +93,13 @@ always-auth=true
 
 ```bash
 npm publish --registry https://packrat.example/npm/main/
+
+# Attach source repo, commit, and CI build run links to the published npm version:
+packrat --server https://packrat.example provenance set \
+  --format npm \
+  --package "@myorg/my-pkg" \
+  --version "1.4.0" \
+  --github-env
 ```
 
 - PackRat extracts `package.json` directly from the uploaded `.tgz` archive (ignoring untrusted outer metadata claims) and computes `shasum` (SHA-1) and `integrity` (`sha512-...`) from the real bytes.
@@ -123,6 +127,13 @@ dotnet nuget push artifacts/*.nupkg \
   --source "https://packrat.example/nuget/main/v3/index.json" \
   --api-key "$PACKRAT_API_KEY" \
   --skip-duplicate
+
+# Attach GitHub source, commit, and CI build run provenance after direct push:
+packrat --server https://packrat.example provenance set \
+  --format nuget \
+  --package "MyOrg.MyPackage" \
+  --version "1.4.0" \
+  --github-env
 ```
 
 To group multiple `.nupkg` files with GitHub provenance into one atomic commit, push to `https://packrat.example/transactions/$TXN_ID/nuget/main/api/v2/package` (or `.../v3/index.json`) and then run `packrat transaction commit "$TXN_ID"`.
@@ -149,10 +160,7 @@ pip install \
 Build distributions (`python -m build`), then stage all wheels and the `.tar.gz` sdist in a single transaction before committing:
 
 ```bash
-TXN_ID=$(packrat --server https://packrat.example transaction start)
-packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
-  --github-repo "https://github.com/$GITHUB_REPOSITORY" \
-  --github-commit "$GITHUB_SHA"
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
 
 # Runs twine against /transactions/$TXN_ID/pypi/main/ without committing automatically:
 packrat --server https://packrat.example pypi upload "$TXN_ID" dist/*.whl dist/*.tar.gz
@@ -186,6 +194,13 @@ echo "$PACKRAT_API_KEY" | docker login packrat.example -u packrat --password-std
 docker build -t packrat.example/platform/worker:1.4.0 .
 docker push packrat.example/platform/worker:1.4.0
 
+# Record clickable GitHub source, commit, and CI workflow run links on the pushed manifest:
+packrat --server https://packrat.example provenance set \
+  --format oci \
+  --package platform/worker \
+  --version 1.4.0 \
+  --github-env
+
 # Pull by mutable tag or immutable digest:
 docker pull packrat.example/platform/worker:1.4.0
 docker pull packrat.example/platform/worker@sha256:...
@@ -215,8 +230,8 @@ packrat buildinfo generate ./out/app-linux-amd64 ./out/schema.sql \
   --tool "node=24.0.0" \
   --out buildinfo.json
 
-# 2. Start a transaction, stage the files + buildinfo.json, and commit:
-TXN_ID=$(packrat --server https://packrat.example transaction start)
+# 2. Start a transaction (with --github-env to also record the CI build run URL), stage the files + buildinfo.json, and commit:
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
 packrat --server https://packrat.example transaction upload "$TXN_ID" \
   ./out/app-linux-amd64 ./out/schema.sql \
   --package my-service-bundle \

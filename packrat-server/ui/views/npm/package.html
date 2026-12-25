@@ -20,7 +20,10 @@
 
 <div class="provenance-bar">
     <span>Published <strong>{{published}}</strong> by <strong>{{publishedBy}}</strong></span>
-    {{#githubCommit}}<span>Commit <code>{{shortCommit}}</code></span>{{/githubCommit}}
+    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
     {{#license}}<span>License <strong>{{license}}</strong></span>{{/license}}
     {{#author}}<span>Author <strong>{{author}}</strong></span>{{/author}}
     <span>Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
@@ -134,10 +137,12 @@
             {{#author}}<div class="rail-row"><span class="rail-label">Author</span><span class="kv-val">{{author}}</span></div>{{/author}}
             {{#license}}<div class="rail-row"><span class="rail-label">License</span><span class="kv-val">{{license}}</span></div>{{/license}}
             {{#keywords}}<div class="rail-row"><span class="rail-label">Keywords</span><span class="kv-val">{{keywords}}</span></div>{{/keywords}}
-            {{#homepage}}<div class="rail-row"><span class="rail-label">Home page</span><span class="kv-val"><a href="{{homepage}}">{{homepage}}</a></span></div>{{/homepage}}
-            {{#repositoryUrl}}<div class="rail-row"><span class="rail-label">Repository</span><span class="kv-val"><a href="{{repositoryUrl}}">{{repositoryUrl}}</a></span></div>{{/repositoryUrl}}
-            {{#githubRepo}}<div class="rail-row"><span class="rail-label">Built from</span><span class="kv-val">{{githubRepo}}</span></div>{{/githubRepo}}
-            {{#githubCommit}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{githubCommit}}</code></span></div>{{/githubCommit}}
+            {{#homepage}}<div class="rail-row"><span class="rail-label">Home page</span><span class="kv-val"><a href="{{homepage}}" target="_blank" rel="noopener noreferrer">{{homepage}}</a></span></div>{{/homepage}}
+            {{#repositoryUrl}}<div class="rail-row"><span class="rail-label">Repository</span><span class="kv-val"><a href="{{repositoryUrl}}" target="_blank" rel="noopener noreferrer">{{repositoryUrl}}</a></span></div>{{/repositoryUrl}}
+            {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+            {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
         </div>
     </aside>
 </div>

@@ -17,11 +17,29 @@ export const BuildInfoSchema = z.strictObject({
     builtAt: z.iso.datetime(),
 });
 
+// =====================================================================================================================
 // the source of a transaction's files as the CLI sends it to the server, checked strictly since it comes from flags.
 export const TransactionSourceInputSchema = z.object({
-    githubRepo: z.url().refine((value) => new URL(value).protocol === "https:" && new URL(value).hostname === "github.com"),
+    githubRepo: z.url().refine((value) => {
+        const parsed: URL = new URL(value);
+        const result: boolean = parsed.protocol === "https:" && parsed.hostname === "github.com";
+        return result;
+    }),
     githubCommit: z.string().regex(/^[a-fA-F0-9]{7,40}$/),
-}).partial().refine((value) => Boolean(value.githubRepo || value.githubCommit), "Supply --github-repo or --github-commit.");
+    buildUrl: z.url().refine((value) => {
+        const parsed: URL = new URL(value);
+        const hasNoCredentials: boolean = parsed.username === "" && parsed.password === "";
+        const result: boolean = parsed.protocol === "https:" && hasNoCredentials;
+        return result;
+    }, "Supply an HTTPS build URL without credentials."),
+    buildLabel: z.string().trim().min(1).max(120).refine(
+        (value) => !/[\u0000-\u001F\u007F]/.test(value),
+        "Build label must not contain control characters.",
+    ),
+}).partial().refine(
+    (value) => Boolean(value.githubRepo || value.githubCommit || value.buildUrl || value.buildLabel),
+    "Supply --github-repo, --github-commit, --build-url, --build-label, or --github-env.",
+);
 
 // the package version a staged file belongs to, as the server's module decided.
 const PackageVersionSchema = z.object({
@@ -34,10 +52,13 @@ const FileSchema = z.object({
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     package: PackageVersionSchema,
 });
-// the source of a transaction's files as the server reports it.
+// =====================================================================================================================
+// the source of a transaction's files or a published version's provenance as the server reports it.
 const TransactionSourceJsonSchema = z.object({
     githubCommit: z.string().optional(),
     githubRepo: z.string().optional(),
+    buildUrl: z.string().optional(),
+    buildLabel: z.string().optional(),
 });
 
 export const TransactionJsonSchema = z.object({
@@ -117,6 +138,59 @@ export const ApiKeyWhoamiJsonSchema = z.object({
 });
 
 // =====================================================================================================================
+// every package format supported by PUT /api/provenance and `packrat provenance set`.
+export const PROVENANCE_FORMATS: readonly ["maven", "npm", "nuget", "pypi", "artifacts", "oci"] = [
+    "maven",
+    "npm",
+    "nuget",
+    "pypi",
+    "artifacts",
+    "oci",
+] as const;
+
+export type ProvenanceFormat = (typeof PROVENANCE_FORMATS)[number];
+
+// =====================================================================================================================
+// request payload sent to PUT /api/provenance.
+export const ProvenanceSetInputSchema = z.object({
+    format: z.enum(PROVENANCE_FORMATS),
+    repository: z.string().trim().min(1).optional(),
+    packageName: z.string().trim().min(1),
+    version: z.string().trim().min(1),
+    githubRepo: z.url().refine((value) => {
+        const parsed: URL = new URL(value);
+        const result: boolean = parsed.protocol === "https:" && parsed.hostname === "github.com";
+        return result;
+    }).optional(),
+    githubCommit: z.string().regex(/^[a-fA-F0-9]{7,40}$/).optional(),
+    buildUrl: z.url().refine((value) => {
+        const parsed: URL = new URL(value);
+        const hasNoCredentials: boolean = parsed.username === "" && parsed.password === "";
+        const result: boolean = parsed.protocol === "https:" && hasNoCredentials;
+        return result;
+    }, "Supply an HTTPS build URL without credentials.").optional(),
+    buildLabel: z.string().trim().min(1).max(120).refine(
+        (value) => !/[\u0000-\u001F\u007F]/.test(value),
+        "Build label must not contain control characters.",
+    ).optional(),
+}).refine(
+    (value) => Boolean(value.githubRepo || value.githubCommit || value.buildUrl || value.buildLabel),
+    "Supply --github-repo, --github-commit, --build-url, --build-label, or --github-env.",
+);
+
+// =====================================================================================================================
+// JSON document returned by PUT /api/provenance after recording provenance on a published version or OCI manifest.
+export const ProvenanceReportJsonSchema = z.object({
+    status: z.literal("recorded"),
+    format: z.enum(PROVENANCE_FORMATS),
+    mountPath: z.string(),
+    packageName: z.string(),
+    version: z.string(),
+    digest: z.string().nullable(),
+    source: TransactionSourceJsonSchema,
+});
+
+// =====================================================================================================================
 export type BuildInfo = z.infer<typeof BuildInfoSchema>;
 // =====================================================================================================================
 export type TransactionSourceInput = z.infer<typeof TransactionSourceInputSchema>;
@@ -126,3 +200,7 @@ export type TransactionJsonType = z.infer<typeof TransactionJsonSchema>;
 export type UploadJsonType = z.infer<typeof UploadJsonSchema>;
 // =====================================================================================================================
 export type ApiKeyWhoamiJsonType = z.infer<typeof ApiKeyWhoamiJsonSchema>;
+// =====================================================================================================================
+export type ProvenanceSetInput = z.infer<typeof ProvenanceSetInputSchema>;
+// =====================================================================================================================
+export type ProvenanceReportJsonType = z.infer<typeof ProvenanceReportJsonSchema>;

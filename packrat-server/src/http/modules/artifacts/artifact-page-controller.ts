@@ -5,6 +5,8 @@ import * as path from "node:path";
 import * as express from "express";
 import {ArtifactsModule} from "@/modules/artifacts/artifacts-module";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
 import type {AuthController} from "@/http/auth/auth-controller";
 import type {ArtifactRepository} from "@/modules/artifacts/artifact-repository";
@@ -94,6 +96,7 @@ type ArtifactPackageView = {
     publishedBy: string | null;
     githubRepo: string | null;
     shortCommit: string | null;
+    provenance: ProvenanceView;
     totalDownloads: string;
     versionDownloads: string;
     totalSizeText: string;
@@ -466,7 +469,7 @@ export class ArtifactPageController {
                         };
                         return item;
                     });
-                    const commitSha: string | null = selectedPublished?.source.githubCommit ?? null;
+                    const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selectedPublished?.source);
                     const fullZipUrl: string = `${requestOrigin.originOf(req)}${zipUrl}`;
                     const content: string = this.packageTemplate.render({
                         name,
@@ -474,8 +477,9 @@ export class ArtifactPageController {
                         isLatest: listing.versions[0] === version,
                         published: selectedPublished !== undefined ? selectedPublished.publishedAt.toISOString().slice(0, 10) : "—",
                         publishedBy: selectedPublished?.publishedBy || null,
-                        githubRepo: selectedPublished?.source.githubRepo ?? null,
-                        shortCommit: commitSha ? commitSha.slice(0, 8) : null,
+                        githubRepo: provenance.repoUrl,
+                        shortCommit: provenance.shortCommitSha,
+                        provenance,
                         totalDownloads: totalDownloads.toLocaleString("en-US"),
                         versionDownloads: (selectedCounts?.downloadCount ?? 0).toLocaleString("en-US"),
                         totalSizeText: ArtifactPageController.formatSize(totalBytes),

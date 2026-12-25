@@ -14,6 +14,7 @@ import {OidcProvidersController} from "@/http/auth/oidc/oidc-providers-controlle
 import {RolesController} from "@/http/auth/roles-controller";
 import {UsersController} from "@/http/auth/users-controller";
 import {MonitoringController} from "@/http/audit/monitoring-controller";
+import {ProvenanceController} from "@/http/provenance/provenance-controller";
 import {TransactionController} from "@/http/transactions/transaction-controller";
 import type {HttpModule, ModuleRoutes, ModuleServices} from "@/http/http-module";
 import type {PackRatServer} from "@/server/packrat-server";
@@ -190,6 +191,12 @@ export class HttpServer {
             this.packRatServer.auditService,
         );
         app.use(transactionController.createRouter());
+        const provenanceController: ProvenanceController = new ProvenanceController(
+            this.packRatServer.provenanceService,
+            this.authController,
+            this.packRatServer.auditService,
+        );
+        app.use(provenanceController.createRouter());
         for (const routes of moduleRoutes) {
             if (routes.preGate !== undefined) {
                 app.use(routes.preGate);

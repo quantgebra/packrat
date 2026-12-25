@@ -2,7 +2,9 @@
 // buildinfo.json declaration, are written under <package>/<version>/ in the mount; at commit the catalog records them,
 // so the module copies nothing. A published version is sealed.
 import * as path from "node:path";
+import {GitHubTraceability} from "@/core/transactions/github-traceability";
 import {TransactionError, Transaction, TransactionFile, TransactionGroup} from "@/core/transactions/transaction";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import type {AcceptedUpload, IncomingFile, TransactionPublisher} from "@/core/transactions/transaction-publisher";
 import type {TransactionStore} from "@/core/transactions/transaction-store";
 import type {Mount} from "@/core/namespace/mount";
@@ -116,8 +118,17 @@ export class ArtifactTransactionPublisher implements TransactionPublisher {
     // a declaration is parsed as it arrives; any other file is checked against the declaration once it is staged.
     async inspect(entityManager: EntityManager, transaction: Transaction, mount: Mount, file: IncomingFile, transactionStore: TransactionStore): Promise<AcceptedUpload> {
         const at: ArtifactPath = ArtifactTransactionPublisher.artifactPath(file.path);
+        let defaultSource: TransactionSource | undefined;
         if (at.fileName === ArtifactRepository.buildInfoName) {
-            ArtifactTransactionPublisher.parseBuildInfo(file.buffer);
+            const parsedBuildInfo: BuildInfo = ArtifactTransactionPublisher.parseBuildInfo(file.buffer);
+            const extracted: GitHubTraceability = GitHubTraceability.fromOptionalValues(
+                parsedBuildInfo.commit,
+                parsedBuildInfo.repo,
+            );
+            const candidateSource: TransactionSource = extracted.toTransactionSource();
+            if (GitHubTraceability.hasAnyField(candidateSource)) {
+                defaultSource = candidateSource;
+            }
         }
         else {
             const buildInfo: BuildInfo | null = await this.stagedBuildInfo(transaction, mount, at, transactionStore);
@@ -130,6 +141,7 @@ export class ArtifactTransactionPublisher implements TransactionPublisher {
                 name: at.packageName,
                 version: at.version,
             },
+            ...(defaultSource !== undefined ? {defaultSource} : {}),
         };
         return result;
     }

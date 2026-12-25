@@ -3,7 +3,10 @@
 // duplicate model.
 
 import * as express from "express";
+import type {PublishedVersion} from "@/core/catalog/catalog-reader";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
 import type {AuthController} from "@/http/auth/auth-controller";
 import type {NugetCatalog, NugetPackageSummary, NugetRegistration, NugetSearch, NugetSearchPage} from "@/modules/nuget/nuget-catalog";
@@ -88,6 +91,8 @@ type NugetPackageView = {
     totalDownloads: string;
     versionDownloads: string;
     published: string;
+    publishedBy: string | null;
+    provenance: ProvenanceView;
     size: string | null;
     versions: NugetVersionRowView[];
     dependencyGroups: NugetDependencyGroupView[];
@@ -109,6 +114,7 @@ type NugetPackageView = {
 type RegistrationAndDownloads = {
     registration: NugetRegistration | null;
     counts: PackageVersionDownloads[];
+    publishedByVersionKey: Map<string, PublishedVersion>;
 };
 
 // =====================================================================================================================
@@ -403,9 +409,23 @@ export class NugetPageController {
     private async registrationWithCounts(entityManager: EntityManager, name: string): Promise<RegistrationAndDownloads> {
         const registration: NugetRegistration | null = await this.nugetCatalog.registration(entityManager, name);
         const packageId: string | undefined = registration?.versions[0]?.manifest.id;
+        const publishedByVersionKey: Map<string, PublishedVersion> = new Map();
+        if (registration !== null) {
+            for (const pkg of registration.versions) {
+                const published: PublishedVersion | null = await this.nugetCatalog.publishedVersion(
+                    entityManager,
+                    pkg.manifest.id,
+                    pkg.manifest.version,
+                );
+                if (published !== null) {
+                    publishedByVersionKey.set(pkg.versionKey, published);
+                }
+            }
+        }
         const result: RegistrationAndDownloads = {
             registration,
             counts: packageId !== undefined ? await this.packageCounts(entityManager, packageId) : [],
+            publishedByVersionKey,
         };
         return result;
     }
@@ -441,6 +461,12 @@ export class NugetPageController {
                         .split("/")
                         .map((segment) => encodeURIComponent(segment))
                         .join("/");
+                    const selectedPublished: PublishedVersion | undefined = found.publishedByVersionKey.get(
+                        selected.versionKey,
+                    );
+                    const provenance: ProvenanceView = provenanceViewModule.formatProvenance(
+                        selectedPublished?.source,
+                    );
                     const content: string = this.packageTemplate.render({
                         id: manifest.id,
                         version: manifest.version,
@@ -449,6 +475,8 @@ export class NugetPageController {
                         totalDownloads: totalDownloads.toLocaleString("en-US"),
                         versionDownloads: versionDownloads.toLocaleString("en-US"),
                         published: selected.publishedAt.slice(0, 10),
+                        publishedBy: selectedPublished?.publishedBy || null,
+                        provenance,
                         size: NugetPageController.formatSize(selected.size),
                         versions: this.versionRows(manifest.id, versions, selected, counts),
                         dependencyGroups,

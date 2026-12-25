@@ -81,6 +81,8 @@ export class TransactionStore {
             source: {
                 ...(transactionEntity.githubCommit !== null ? {githubCommit: transactionEntity.githubCommit} : {}),
                 ...(transactionEntity.githubRepo !== null ? {githubRepo: transactionEntity.githubRepo} : {}),
+                ...(transactionEntity.buildUrl !== null ? {buildUrl: transactionEntity.buildUrl} : {}),
+                ...(transactionEntity.buildLabel !== null ? {buildLabel: transactionEntity.buildLabel} : {}),
             },
             files,
         });
@@ -98,6 +100,8 @@ export class TransactionStore {
             status: record.status,
             githubCommit: record.source.githubCommit ?? null,
             githubRepo: record.source.githubRepo ?? null,
+            buildUrl: record.source.buildUrl ?? null,
+            buildLabel: record.source.buildLabel ?? null,
             createdAt: new Date(record.createdAt),
             expiresAt: new Date(record.expiresAt),
             committedAt: record.committedAt !== undefined ? new Date(record.committedAt) : null,

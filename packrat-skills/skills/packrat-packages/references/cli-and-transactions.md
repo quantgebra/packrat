@@ -45,9 +45,10 @@ packrat whoami --json
 | Command | Arguments & Required Flags | Behavior |
 | :--- | :--- | :--- |
 | `packrat whoami` | *(none)* | Verifies the active API key against `GET /api/whoami` and prints key name/prefix, owner, ceiling, roles, and writable repository paths. |
-| `packrat transaction start` | `[--out <file>]` | Opens a new 24-hour `open` transaction (`POST /transactions`) and prints its UUID. With `--out`, writes the full JSON receipt with exclusive mode `0600`. |
-| `packrat transaction status` | `<id> [--field id\|status\|expiresAt\|uploadUrl\|source\|files]` | Reads transaction state, accepted files, and `uploadUrl` (`GET /transactions/:id`). |
-| `packrat transaction update-metadata` | `<id> [--github-repo <url>] [--github-commit <sha>]` | Attaches or updates GitHub build provenance on an open transaction (`PATCH /transactions/:id/metadata`). |
+| `packrat transaction start` | `[--out <file>] [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>]` | Opens a new 24-hour `open` transaction (`POST /transactions`), optionally recording initial build provenance, and prints its UUID. With `--out`, writes the full JSON receipt with exclusive mode `0600`. |
+| `packrat transaction status` | `<id> [--field id\|status\|expiresAt\|uploadUrl\|source\|files]` | Reads transaction state, provenance, accepted files, and `uploadUrl` (`GET /transactions/:id`). |
+| `packrat transaction update-metadata` | `<id> [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>]` | Attaches or updates GitHub and CI build-run provenance on an open transaction (`PATCH /transactions/:id/metadata`). |
+| `packrat provenance set` | `--format <maven\|npm\|nuget\|pypi\|artifacts\|oci> --package <name> --version <ver-or-tag-or-digest> [--repository <repo>] [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>]` | Attaches write-once build provenance (`PUT /api/provenance`) to an already-published package version or OCI manifest. |
 | `packrat transaction upload` | `<id> <files...> --package <name> --version <ver> -b, --buildinfo <file>` | Validates `buildinfo.json` locally and stages generic artifact files into `/artifacts/main` (`POST /transactions/:id/artifacts/main/:package/:version`). Does **not** commit. |
 | `packrat transaction commit` | `<id>` | Validates every staged group and publishes atomically (`POST /transactions/:id/commit`). Idempotent on already-committed transactions. |
 | `packrat transaction cancel` | `<id>` | Discards an open transaction (`POST /transactions/:id/cancel`). Never rolls back already-committed versions. |
@@ -67,7 +68,7 @@ packrat whoami --json
 If you are driving transactions directly over HTTP without the `packrat` CLI, authenticate every request with `Authorization: Bearer <api-key>`:
 
 1. **Begin transaction**:
-   - `POST /transactions` -> `201 Created`
+   - `POST /transactions` -> `201 Created` (accepts an empty `{}` body or optional initial provenance fields `githubRepo`, `githubCommit`, `buildUrl`, `buildLabel`)
    - Response JSON (`packrat.v1.transaction` + `uploadUrl`):
      ```json
      {
@@ -83,12 +84,14 @@ If you are driving transactions directly over HTTP without the `packrat` CLI, au
        "uploadUrl": "https://packrat.example/transactions/550e8400-e29b-41d4-a716-446655440000"
      }
      ```
-2. **Attach GitHub provenance**:
+2. **Attach GitHub & CI build provenance**:
    - `PATCH /transactions/:id/metadata` with `Content-Type: application/json`:
      ```json
      {
        "githubRepo": "https://github.com/org/repo",
-       "githubCommit": "0123456789abcdef0123456789abcdef01234567"
+       "githubCommit": "0123456789abcdef0123456789abcdef01234567",
+       "buildUrl": "https://github.com/org/repo/actions/runs/123456789",
+       "buildLabel": "CI and Publish #42"
      }
      ```
 3. **Stage package files**:
@@ -100,3 +103,25 @@ If you are driving transactions directly over HTTP without the `packrat` CLI, au
    - `POST /transactions/:id/commit` -> `200 OK` (or `400` with `{ "error": "...", "problems": [...] }` while keeping the transaction open so missing checksums/files can still be fixed, or `409` on version conflict).
 6. **Cancel transaction**:
    - `POST /transactions/:id/cancel` -> `200 OK`
+
+---
+
+## 4. Post-Publish Provenance REST Endpoint (`PUT /api/provenance`)
+
+Attach write-once build provenance to any published package version or OCI manifest (useful after native `docker push`, `npm publish`, or `dotnet nuget push`):
+
+- `PUT /api/provenance` with `Authorization: Bearer <api-key>` and `Content-Type: application/json`:
+  ```json
+  {
+    "format": "oci",
+    "packageName": "platform/worker",
+    "version": "1.4.0",
+    "githubRepo": "https://github.com/org/repo",
+    "githubCommit": "0123456789abcdef0123456789abcdef01234567",
+    "buildUrl": "https://github.com/org/repo/actions/runs/123456789",
+    "buildLabel": "CI and Publish #42"
+  }
+  ```
+- Supported `format` values: `"maven"` (optional `"repository"`, default `"releases"`), `"npm"`, `"nuget"`, `"pypi"`, `"artifacts"`, and `"oci"` (`"version"` accepts either an active tag or a `sha256:...` manifest digest).
+- Returns `200 OK` (`{ "status": "recorded", "format", "mountPath", "packageName", "version", "digest", "source" }`), `404 package_version_not_found`, `403 provenance_forbidden`, or `409 provenance_already_set` when provenance was already recorded and the caller is not an administrator.
+- With `--github-env` in `packrat provenance set`, `packrat transaction start`, or `packrat transaction update-metadata`, the CLI auto-populates `githubRepo`, `githubCommit`, `buildUrl`, and `buildLabel` from `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`, `GITHUB_SHA`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, and `GITHUB_RUN_NUMBER` (with explicit flags overriding any env-derived field).

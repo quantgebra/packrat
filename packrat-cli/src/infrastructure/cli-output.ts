@@ -45,6 +45,19 @@ export class CliOutput {
         }
         else {
             const lines: string[] = [`Transaction: ${report.id}`, `Status: ${report.status}`, `Expires: ${report.expiresAt}`, `Upload URL: ${report.uploadUrl}`];
+            if (report.source.githubRepo !== undefined) {
+                lines.push(`Source: ${report.source.githubRepo}`);
+            }
+            if (report.source.githubCommit !== undefined) {
+                lines.push(`Commit: ${report.source.githubCommit}`);
+            }
+            if (report.source.buildUrl !== undefined) {
+                let buildLine: string = report.source.buildUrl;
+                if (report.source.buildLabel !== undefined) {
+                    buildLine = `${report.source.buildLabel} (${report.source.buildUrl})`;
+                }
+                lines.push(`Build: ${buildLine}`);
+            }
             const packageVersions: string[] = [...new Set(report.files.map((file) => `${file.package.name} ${file.package.version}`))];
             for (const packageVersion of packageVersions) {
                 lines.push(`Package: ${packageVersion}`);

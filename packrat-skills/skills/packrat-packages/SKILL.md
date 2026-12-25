@@ -4,10 +4,10 @@ description: >-
   Consume and publish packages against a PackRat artifact repository across
   Maven, npm, NuGet, PyPI, OCI container images and artifacts, and generic
   build artifacts, or automate uploads and downloads with the packrat CLI
-  (transactions, buildinfo, maven settings-generate, pypi upload/withdraw,
-  generic artifact bundles) and GitHub provenance metadata. Use whenever the
-  user asks to configure package managers, CI publish workflows, API keys, or
-  the packrat CLI for PackRat.
+  (transactions, buildinfo, provenance set, maven settings-generate, pypi
+  upload/withdraw, generic artifact bundles) and GitHub/CI build provenance
+  metadata. Use whenever the user asks to configure package managers, CI
+  publish workflows, API keys, or the packrat CLI for PackRat.
 ---
 
 # Consuming & Publishing Packages with PackRat (`packrat-packages`)
@@ -54,31 +54,53 @@ Package clients send the key as an HTTP `Bearer` token, the password of HTTP `Ba
 
 ---
 
-## 3. Core Publishing Workflow with Transactions & `packrat` CLI
+## 3. Core Publishing Workflow & Build Provenance with `packrat` CLI
 
-Formats with multi-file releases (Maven, PyPI wheels + sdist, Generic Artifacts) should publish inside an explicit **transaction** so partial or interrupted CI jobs never leave half-published versions:
+PackRat displays clickable **Source repository**, **Git commit**, and **CI build run** links across all six package formats (and exposes them through `/mcp`).
+
+### A. Transactional Publishing (Maven, PyPI, Generic Artifacts, or Multi-Package NuGet/npm)
+
+Formats with multi-file releases should publish inside an explicit **transaction** so partial or interrupted CI jobs never leave half-published versions, passing `--github-env` (or explicit `--github-repo`, `--github-commit`, `--build-url`, `--build-label`) at `transaction start` or `transaction update-metadata`:
 
 ```bash
 # 1. Configure target server (or pass --server https://packrat.example; PACKRAT_API_KEY comes from env)
 packrat config set-server https://packrat.example
 
-# 2. Open an empty 24-hour staging transaction and capture its ID
-TXN_ID=$(packrat transaction start --field id 2>/dev/null || packrat transaction start)
+# 2. Open an empty 24-hour staging transaction with GitHub Actions provenance auto-detected:
+TXN_ID=$(packrat transaction start --github-env)
 
-# 3. Attach GitHub source provenance (optional but recommended in CI)
-packrat transaction update-metadata "$TXN_ID" \
-  --github-repo "https://github.com/$GITHUB_REPOSITORY" \
-  --github-commit "$GITHUB_SHA"
+#    (Or attach/update provenance on an open transaction explicitly:)
+# packrat transaction update-metadata "$TXN_ID" \
+#   --github-repo "https://github.com/$GITHUB_REPOSITORY" \
+#   --github-commit "$GITHUB_SHA" \
+#   --build-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+#   --build-label "$GITHUB_WORKFLOW #$GITHUB_RUN_NUMBER"
 
-# 4. Stage files using your ecosystem's native tool against /transactions/$TXN_ID/<mount>
+# 3. Stage files using your ecosystem's native tool against /transactions/$TXN_ID/<mount>
 #    (e.g., mvn deploy -DaltDeploymentRepository=packrat::https://packrat.example/transactions/$TXN_ID/maven/releases,
 #     packrat pypi upload "$TXN_ID" dist/*, or packrat transaction upload "$TXN_ID" ...)
 
-# 5. Atomically validate checksums/manifests and publish everything at once
+# 4. Atomically validate checksums/manifests and publish everything at once
 packrat transaction commit "$TXN_ID"
 ```
 
-> **Lifecycle rule**: Each `packrat` subcommand performs only its own step (`transaction start`, `upload` / `pypi upload`, `commit`, or `cancel`). Staged files never become visible until `packrat transaction commit <id>` succeeds.
+### B. Post-Publish Provenance for Native Clients (`packrat provenance set`)
+
+When publishing directly with native tools that do not carry full CI provenance (`docker push` / `buildx`, `npm publish`, `dotnet nuget push`, or `twine`), attach write-once provenance immediately after publishing via `packrat provenance set` (`PUT /api/provenance`):
+
+```bash
+# OCI image (by tag or immutable sha256:... manifest digest):
+packrat --server https://packrat.example provenance set \
+  --format oci --package platform/worker --version 1.4.0 --github-env
+
+# npm, NuGet, PyPI, Maven, or Generic Artifacts:
+packrat --server https://packrat.example provenance set \
+  --format npm --package @myorg/sdk --version 1.4.0 --github-env
+```
+
+> **Write-once rule**: Any API key permitted to publish to that package/repository path may record provenance once (`409 provenance_already_set` on subsequent attempts); only administrators may overwrite existing provenance.
+>
+> **Lifecycle rule**: Each `packrat` subcommand performs only its own step (`transaction start`, `upload` / `pypi upload`, `commit`, `cancel`, or `provenance set`). Staged files never become visible until `packrat transaction commit <id>` succeeds.
 
 ---
 

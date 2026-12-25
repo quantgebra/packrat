@@ -13,11 +13,19 @@ import {
     ApiKeyWhoamiJsonSchema,
     ArtifactsSchema,
     PackagesSchema,
+    ProvenanceReportJsonSchema,
     TransactionJsonSchema,
     UploadJsonSchema,
     VersionsSchema,
 } from "@/client/protocol";
-import type {ApiKeyWhoamiJsonType, TransactionSourceInput, TransactionJsonType, UploadJsonType} from "@/client/protocol";
+import type {
+    ApiKeyWhoamiJsonType,
+    ProvenanceReportJsonType,
+    ProvenanceSetInput,
+    TransactionJsonType,
+    TransactionSourceInput,
+    UploadJsonType,
+} from "@/client/protocol";
 import type {ArtifactFiles} from "@/artifacts/artifact-files";
 import type {CliConfiguration} from "@/configuration/cli-configuration";
 import {CliError} from "@/infrastructure/cli-error";
@@ -87,7 +95,7 @@ export class PackRatClient {
 
     // -----------------------------------------------------------------------------------------------------------------
     // send JSON and validate it at the connection boundary, before command classes use its fields.
-    private async json<T>(method: "GET" | "POST" | "PATCH", route: string, schema: z.ZodType<T>, data?: unknown, authentication: "required" | "optional" | "none" = "required"): Promise<T> {
+    private async json<T>(method: "GET" | "POST" | "PUT" | "PATCH", route: string, schema: z.ZodType<T>, data?: unknown, authentication: "required" | "optional" | "none" = "required"): Promise<T> {
         const response: AxiosResponse<unknown> = await this.request(
             {
                 method,
@@ -106,9 +114,12 @@ export class PackRatClient {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // a transaction opens empty; what it holds is decided by the files written to it.
-    async start(): Promise<TransactionJsonType> {
-        return this.json("POST", "/transactions", TransactionJsonSchema, {});
+    // a transaction opens empty; what it holds is decided by the files written to it. Optional initial build provenance
+    // can be supplied in the opening POST body.
+    async start(initialSource?: TransactionSourceInput): Promise<TransactionJsonType> {
+        const payload: TransactionSourceInput | Record<string, never> = initialSource ?? {};
+        const result: TransactionJsonType = await this.json("POST", "/transactions", TransactionJsonSchema, payload);
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -258,6 +269,18 @@ export class PackRatClient {
         finally {
             await fsp.rm(temporary, {force: true});
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // record write-once build provenance on a published catalog package version or OCI manifest.
+    async setProvenance(input: ProvenanceSetInput): Promise<ProvenanceReportJsonType> {
+        const result: ProvenanceReportJsonType = await this.json(
+            "PUT",
+            "/api/provenance",
+            ProvenanceReportJsonSchema,
+            input,
+        );
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------

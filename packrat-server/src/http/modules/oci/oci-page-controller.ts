@@ -12,6 +12,8 @@ import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads}
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
 import type {AuthController} from "@/http/auth/auth-controller";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
 import * as timeViewModule from "@/http/pages/time-view";
 import type {TimeView} from "@/http/pages/time-view";
@@ -108,6 +110,7 @@ type OciTaggedVersionRowView = {
     size: string;
     downloadCount: string;
     updated: TimeView | null;
+    provenance: ProvenanceView;
     isCurrent: boolean;
 };
 
@@ -171,6 +174,7 @@ type OciRepositoryView = {
     pullByDigest: string;
     mediaType: string;
     artifactType: string | null;
+    provenance: ProvenanceView;
     tagCount: number;
     manifestCount: number;
     notice: string | null;
@@ -883,6 +887,7 @@ export class OciPageController {
                             size: OciPageController.formatSize(version.manifest.size),
                             downloadCount: (downloadsByDigest.get(version.manifest.digest) ?? 0).toLocaleString("en-US"),
                             updated: timeViewModule.formatTime(version.updatedAt),
+                            provenance: provenanceViewModule.formatProvenance(version.manifest.effectiveSource()),
                             isCurrent: version.manifest.digest === selectedManifest.digest,
                         })),
                         taggedVersionCount: taggedVersions.length,
@@ -908,6 +913,7 @@ export class OciPageController {
                         pullByDigest: `docker pull ${imageReference}@${selectedManifest.digest}`,
                         mediaType: selectedManifest.mediaType,
                         artifactType: selectedManifest.artifactType,
+                        provenance: provenanceViewModule.formatProvenance(selectedManifest.effectiveSource()),
                         tagCount: repository.tags.length,
                         manifestCount: repository.manifests.length,
                         notice: typeof req.query.notice === "string" ? req.query.notice : null,

@@ -51,16 +51,30 @@ export class CatalogReader {
     // a version row as a published version, with who published it and from which source, read from the transaction
     // that created it.
     private static version(catalogVersion: CatalogVersionEntity, creating: TransactionEntity | undefined): PublishedVersion {
+        let source: TransactionSource;
+        if (catalogVersion.hasOwnSource()) {
+            source = {
+                ...(catalogVersion.githubCommit !== null ? {githubCommit: catalogVersion.githubCommit} : {}),
+                ...(catalogVersion.githubRepo !== null ? {githubRepo: catalogVersion.githubRepo} : {}),
+                ...(catalogVersion.buildUrl !== null ? {buildUrl: catalogVersion.buildUrl} : {}),
+                ...(catalogVersion.buildLabel !== null ? {buildLabel: catalogVersion.buildLabel} : {}),
+            };
+        }
+        else {
+            source = {
+                ...(creating?.githubCommit ? {githubCommit: creating.githubCommit} : {}),
+                ...(creating?.githubRepo ? {githubRepo: creating.githubRepo} : {}),
+                ...(creating?.buildUrl ? {buildUrl: creating.buildUrl} : {}),
+                ...(creating?.buildLabel ? {buildLabel: creating.buildLabel} : {}),
+            };
+        }
         const result: PublishedVersion = {
             id: catalogVersion.id,
             version: catalogVersion.version,
             publishedAt: catalogVersion.createdAt,
             transactionId: catalogVersion.createdTxn,
             publishedBy: creating?.actorLabel ?? "",
-            source: {
-                ...(creating?.githubCommit ? {githubCommit: creating.githubCommit} : {}),
-                ...(creating?.githubRepo ? {githubRepo: creating.githubRepo} : {}),
-            },
+            source,
         };
         return result;
     }

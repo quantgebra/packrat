@@ -4,6 +4,7 @@
 import type {NugetPackage} from "@/modules/nuget/nuget-package";
 import {NugetVersion} from "@/modules/nuget/nuget-version";
 import type {NugetRepository} from "@/modules/nuget/persistence/nuget-repository";
+import type {PublishedVersion} from "@/core/catalog/catalog-reader";
 import type {RepositoryVersionDownloads} from "@/core/stats/download-stats";
 import type {EntityManager} from "@mikro-orm/sql";
 
@@ -150,6 +151,17 @@ export class NugetCatalog {
                 data: ids.slice(options.skip, options.skip + options.take),
             };
         }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // read the catalog version record (publisher and build provenance) for one NuGet package version.
+    async publishedVersion(
+        entityManager: EntityManager,
+        packageId: string,
+        version: string,
+    ): Promise<PublishedVersion | null> {
+        const result: PublishedVersion | null = await this.nugetRepository.version(entityManager, packageId, version);
         return result;
     }
 

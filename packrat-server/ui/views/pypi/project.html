@@ -22,6 +22,10 @@
 
 <div class="provenance-bar">
     <span>Published <strong>{{published}}</strong> by <strong>{{uploadedBy}}</strong></span>
+    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
     <span>Python <strong>{{requiresPython}}</strong></span>
     {{#license}}<span>License <strong>{{license}}</strong></span>{{/license}}
     <span>Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
@@ -130,6 +134,10 @@
             <div class="rail-row"><span class="rail-label">Requires Python</span><span class="kv-val mono-small">{{requiresPython}}</span></div>
             {{#license}}<div class="rail-row"><span class="rail-label">License</span><span class="kv-val">{{license}}</span></div>{{/license}}
             {{#projectUrl}}<div class="rail-row"><span class="rail-label">Project</span><span class="kv-val"><a href="{{projectUrl}}" target="_blank" rel="noopener noreferrer">{{projectUrl}}</a></span></div>{{/projectUrl}}
+            {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+            {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
             <div class="rail-row"><span class="rail-label">Client setup</span><span class="kv-val"><a href="/pypi-ui/how-to-use">Twine &amp; pip guide &rarr;</a></span></div>
         </div>
         {{#hasWithdrawForms}}

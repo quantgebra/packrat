@@ -62,10 +62,14 @@ export class MavenRelease {
     readonly licenses: string[];
     // dependencies the POM declares.
     readonly dependencies: MavenPomDependency[];
-    // the Git commit the release was built from, when the publishing transaction was told.
+    // the Git commit the release was built from, when recorded.
     readonly githubCommit?: string;
-    // the GitHub repository holding that commit, when the publishing transaction was told.
+    // the GitHub repository holding that commit, when recorded.
     readonly githubRepo?: string;
+    // the HTTPS URL of the CI build run that produced the release, when recorded.
+    readonly buildUrl?: string;
+    // optional short display label for the CI build run, when recorded.
+    readonly buildLabel?: string;
 
     // -----------------------------------------------------------------------------------------------------------------
     // a release from its catalog version, its live files and its parsed POM, when it has one.
@@ -94,6 +98,8 @@ export class MavenRelease {
         this.dependencies = pom?.dependencies ?? [];
         this.githubCommit = version.source.githubCommit;
         this.githubRepo = version.source.githubRepo;
+        this.buildUrl = version.source.buildUrl;
+        this.buildLabel = version.source.buildLabel;
     }
 
     // -----------------------------------------------------------------------------------------------------------------

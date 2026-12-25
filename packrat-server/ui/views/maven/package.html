@@ -21,8 +21,10 @@
 
 <div class="provenance-bar">
     <span>Published <strong>{{published}}</strong> by <strong>{{createdBy}}</strong></span>
-    {{#commitUrl}}<span>Commit <a href="{{commitUrl}}" class="mono-small">{{shortCommitSha}}</a></span>{{/commitUrl}}
-    {{^commitUrl}}{{#commitSha}}<span>Commit <code>{{commitSha}}</code></span>{{/commitSha}}{{/commitUrl}}
+    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
     {{#licenseText}}<span>License <strong>{{licenseText}}</strong></span>{{/licenseText}}
     <span>Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
 </div>
@@ -138,9 +140,12 @@
             <div class="rail-row"><span class="rail-label">Packaging</span><span class="kv-val mono-small">{{packaging}}</span></div>
             <div class="rail-row"><span class="rail-label">Published by</span><span class="kv-val mono-small">{{createdBy}}</span></div>
             {{#licenseText}}<div class="rail-row"><span class="rail-label">License</span><span class="kv-val">{{licenseText}}</span></div>{{/licenseText}}
-            {{#projectUrl}}<div class="rail-row"><span class="rail-label">Project</span><span class="kv-val"><a href="{{projectUrl}}">{{projectUrl}}</a></span></div>{{/projectUrl}}
-            {{#scmUrl}}<div class="rail-row"><span class="rail-label">Source</span><span class="kv-val"><a href="{{scmUrl}}">{{scmUrl}}</a></span></div>{{/scmUrl}}
-            {{#repoUrl}}<div class="rail-row"><span class="rail-label">GitHub</span><span class="kv-val"><a href="{{repoUrl}}">{{repoUrl}}</a></span></div>{{/repoUrl}}
+            {{#projectUrl}}<div class="rail-row"><span class="rail-label">Project</span><span class="kv-val"><a href="{{projectUrl}}" target="_blank" rel="noopener noreferrer">{{projectUrl}}</a></span></div>{{/projectUrl}}
+            {{#scmUrl}}<div class="rail-row"><span class="rail-label">SCM</span><span class="kv-val"><a href="{{scmUrl}}" target="_blank" rel="noopener noreferrer">{{scmUrl}}</a></span></div>{{/scmUrl}}
+            {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+            {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
             <div class="rail-row"><span class="rail-label">Client setup</span><span class="kv-val"><a href="/maven-ui/how-to-use">Maven guide &rarr;</a></span></div>
         </div>
         {{#deletion}}

@@ -1,7 +1,8 @@
 // this is a published version of a package and how it is stored, with the transaction that first published it.
 import * as crypto from "node:crypto";
-import {EntitySchema} from "@mikro-orm/core";
+import {EntitySchema, LockMode} from "@mikro-orm/core";
 import type {EntityManager} from "@mikro-orm/sql";
+import type {TransactionSource} from "@/core/transactions/transaction";
 
 // =====================================================================================================================
 export class CatalogVersionEntity {
@@ -76,6 +77,20 @@ export class CatalogVersionEntity {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // the version with the id, locked for the rest of the caller's transaction, or null when absent.
+    static async findByIdForUpdate(
+        entityManager: EntityManager,
+        id: string,
+    ): Promise<CatalogVersionEntity | null> {
+        const result: CatalogVersionEntity | null = await entityManager.findOne(
+            CatalogVersionEntity,
+            {id},
+            {lockMode: LockMode.PESSIMISTIC_WRITE},
+        );
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================
@@ -89,6 +104,11 @@ export class CatalogVersionEntity {
     readonly createdTxn: string;
     // when the version was first published.
     readonly createdAt: Date;
+    // optional post-publish provenance overrides attached directly to this version.
+    githubCommit: string | null;
+    githubRepo: string | null;
+    buildUrl: string | null;
+    buildLabel: string | null;
 
     // -----------------------------------------------------------------------------------------------------------------
     constructor(packageId: string, version: string, createdTxn: string) {
@@ -97,6 +117,28 @@ export class CatalogVersionEntity {
         this.version = version;
         this.createdTxn = createdTxn;
         this.createdAt = new Date();
+        this.githubCommit = null;
+        this.githubRepo = null;
+        this.buildUrl = null;
+        this.buildLabel = null;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether provenance fields have been attached directly to this version record.
+    hasOwnSource(): boolean {
+        const hasRepoOrCommit: boolean = this.githubCommit !== null || this.githubRepo !== null;
+        const hasBuild: boolean = this.buildUrl !== null || this.buildLabel !== null;
+        const result: boolean = hasRepoOrCommit || hasBuild;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // records or replaces provenance fields directly on this version record.
+    setSource(source: TransactionSource): void {
+        this.githubCommit = source.githubCommit ?? null;
+        this.githubRepo = source.githubRepo ?? null;
+        this.buildUrl = source.buildUrl ?? null;
+        this.buildLabel = source.buildLabel ?? null;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -133,6 +175,22 @@ export const CatalogVersionEntitySchema: EntitySchema<CatalogVersionEntity> = ne
         },
         createdAt: {
             type: "Date",
+        },
+        githubCommit: {
+            type: "string",
+            nullable: true,
+        },
+        githubRepo: {
+            type: "text",
+            nullable: true,
+        },
+        buildUrl: {
+            type: "text",
+            nullable: true,
+        },
+        buildLabel: {
+            type: "string",
+            nullable: true,
         },
     },
     uniques: [

@@ -47,7 +47,7 @@ export class TransactionController {
         }
         else {
             const message: string = error instanceof Error ? error.message : "";
-            const expected: string[] = ["invalid_github_commit", "invalid_github_repo", "invalid_pom", "invalid_file_name", "invalid_checksum", "package_identity_mismatch", "distribution_type_mismatch", "checksum_mismatch", "invalid_project_name", "invalid_python_version", "invalid_distribution_filename", "invalid_upload_form", "unsupported_upload_action", "unsupported_distribution_type", "attestations_not_supported", "invalid_package_archive_or_metadata"];
+            const expected: string[] = ["invalid_github_commit", "invalid_github_repo", "invalid_build_url", "invalid_build_label", "invalid_pom", "invalid_file_name", "invalid_checksum", "package_identity_mismatch", "distribution_type_mismatch", "checksum_mismatch", "invalid_project_name", "invalid_python_version", "invalid_distribution_filename", "invalid_upload_form", "unsupported_upload_action", "unsupported_distribution_type", "attestations_not_supported", "invalid_package_archive_or_metadata"];
             if (expected.includes(message)) {
                 res.status(400).json({ error: message });
             }
@@ -113,10 +113,10 @@ export class TransactionController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // a transaction opens empty; the request body is ignored.
+    // a transaction opens with no files and optional initial provenance metadata.
     private async begin(req: Request, res: Response): Promise<void> {
         const transaction: Transaction = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-            async (entityManager: EntityManager) => this.transactionService.begin(entityManager, req.auth!),
+            async (entityManager: EntityManager) => this.transactionService.begin(entityManager, req.auth!, req.body),
         );
         this.auditService.record(new ExpressRequestFacts(req, res), {
             action: "TRANSACTION_STARTED",

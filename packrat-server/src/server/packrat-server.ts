@@ -25,6 +25,7 @@ import {AuditLog} from "@/core/audit/audit-log";
 import {DownloadStats} from "@/core/stats/download-stats";
 import {TransactionService} from "@/core/transactions/transaction-service";
 import {TransactionStore} from "@/core/transactions/transaction-store";
+import {ProvenanceService} from "@/server/provenance-service";
 import {BlobStore} from "@/core/storage/blobs/blob-store";
 import {CatalogReader} from "@/core/catalog/catalog-reader";
 import {MavenModule} from "@/modules/maven/maven-module";
@@ -153,6 +154,8 @@ export class PackRatServer {
     public readonly oci: OciModule | null;
     // one upload lifecycle shared by every format, fed by the modules' publishers.
     public readonly transactionService: TransactionService;
+    // write-once post-publish build provenance attachment across catalog modules and OCI.
+    public readonly provenanceService: ProvenanceService;
     // timer that expires abandoned transactions, null when cleanup is off or after close.
     private cleanupTimer: NodeJS.Timeout | null;
     // the cleanup currently running, which close waits for.
@@ -202,6 +205,15 @@ export class PackRatServer {
         this.transactionService = new TransactionService(
             new TransactionStore(this.blobStore),
             publishers,
+        );
+        this.provenanceService = new ProvenanceService(
+            this.catalogReader,
+            this.maven,
+            this.npm,
+            this.nuget,
+            this.pypi,
+            this.artifacts,
+            this.oci,
         );
 
         this.cleanupTimer = null;

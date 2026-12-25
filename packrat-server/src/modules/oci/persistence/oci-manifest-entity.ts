@@ -1,8 +1,10 @@
 // a manifest known to one OCI repository, including the subject and annotations exposed through the referrers API.
 import * as crypto from "node:crypto";
 import * as z from "zod";
-import {EntitySchema} from "@mikro-orm/core";
+import {EntitySchema, LockMode} from "@mikro-orm/core";
 import type {EntityManager} from "@mikro-orm/sql";
+import {GitHubTraceability} from "@/core/transactions/github-traceability";
+import type {TransactionSource} from "@/core/transactions/transaction";
 
 // =====================================================================================================================
 const annotationsSchema: z.ZodType<Record<string, string>> = z.record(z.string(), z.string());
@@ -53,6 +55,25 @@ export class OciManifestEntity {
                 digest,
                 deletedAt: null,
             },
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // finds an active (non-deleted) manifest pointer in one repository by digest and locks its row for update.
+    static async findByRepositoryAndDigestForUpdate(
+        entityManager: EntityManager,
+        repositoryName: string,
+        digest: string,
+    ): Promise<OciManifestEntity | null> {
+        const result: OciManifestEntity | null = await entityManager.findOne(
+            OciManifestEntity,
+            {
+                repositoryName,
+                digest,
+                deletedAt: null,
+            },
+            {lockMode: LockMode.PESSIMISTIC_WRITE},
         );
         return result;
     }
@@ -183,6 +204,11 @@ export class OciManifestEntity {
     createdAt: Date;
     // when this repository's pointer to the manifest was soft-deleted, or null while active.
     deletedAt: Date | null;
+    // explicit build provenance fields attached to this manifest in this repository.
+    githubCommit: string | null;
+    githubRepo: string | null;
+    buildUrl: string | null;
+    buildLabel: string | null;
 
     // -----------------------------------------------------------------------------------------------------------------
     constructor(
@@ -206,11 +232,56 @@ export class OciManifestEntity {
         this.annotationsJson = JSON.stringify(annotations);
         this.createdAt = createdAt;
         this.deletedAt = deletedAt;
+        this.githubCommit = null;
+        this.githubRepo = null;
+        this.buildUrl = null;
+        this.buildLabel = null;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
     annotations(): Record<string, string> {
         const result: Record<string, string> = annotationsSchema.parse(JSON.parse(this.annotationsJson));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether explicit build provenance has been attached to this manifest record.
+    hasProvenance(): boolean {
+        const hasRepoOrCommit: boolean = this.githubCommit !== null || this.githubRepo !== null;
+        const hasBuild: boolean = this.buildUrl !== null || this.buildLabel !== null;
+        const result: boolean = hasRepoOrCommit || hasBuild;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // records or replaces explicit build provenance on this manifest record.
+    setProvenance(source: TransactionSource): void {
+        this.githubCommit = source.githubCommit ?? null;
+        this.githubRepo = source.githubRepo ?? null;
+        this.buildUrl = source.buildUrl ?? null;
+        this.buildLabel = source.buildLabel ?? null;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // returns explicit provenance when recorded, or falls back to valid OCI source/revision manifest annotations.
+    effectiveSource(): TransactionSource {
+        let result: TransactionSource;
+        if (this.hasProvenance()) {
+            result = {
+                ...(this.githubCommit !== null ? {githubCommit: this.githubCommit} : {}),
+                ...(this.githubRepo !== null ? {githubRepo: this.githubRepo} : {}),
+                ...(this.buildUrl !== null ? {buildUrl: this.buildUrl} : {}),
+                ...(this.buildLabel !== null ? {buildLabel: this.buildLabel} : {}),
+            };
+        }
+        else {
+            const parsedAnnotations: Record<string, string> = this.annotations();
+            const fallback: GitHubTraceability = GitHubTraceability.fromOptionalValues(
+                parsedAnnotations["org.opencontainers.image.revision"],
+                parsedAnnotations["org.opencontainers.image.source"],
+            );
+            result = fallback.toTransactionSource();
+        }
         return result;
     }
 
@@ -277,6 +348,22 @@ export const OciManifestEntitySchema: EntitySchema<OciManifestEntity> = new Enti
         },
         deletedAt: {
             type: "Date",
+            nullable: true,
+        },
+        githubCommit: {
+            type: "string",
+            nullable: true,
+        },
+        githubRepo: {
+            type: "text",
+            nullable: true,
+        },
+        buildUrl: {
+            type: "text",
+            nullable: true,
+        },
+        buildLabel: {
+            type: "string",
             nullable: true,
         },
     },

@@ -13,7 +13,8 @@ import type {RepositoryIndexEntry, RepositoryIndexView} from "@/http/pages/repos
 import type {MavenCatalog, MavenPackageListing, MavenRepoFileMetadata, MavenRepositoryPackages} from "@/http/modules/maven/ui/maven-catalog";
 import type {AuthController} from "@/http/auth/auth-controller";
 import {MavenVersion, ReleaseBuildVersion} from "@/modules/maven/maven-version";
-import {GitHubTraceability} from "@/core/transactions/github-traceability";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {
     MavenGuideView,
     MavenIndexPackageView,
@@ -519,13 +520,16 @@ export class MavenPageController {
         const totalDownloads: number = counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
         const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
         // old saved records may contain unchecked source text; the template escapes every value it prints.
-        const source: GitHubTraceability = GitHubTraceability.fromOptionalValues(listing.githubCommit, listing.githubRepo);
-        const repoUrl: string | null = source.githubRepo ? source.githubRepo.replace(/\.git$/, "") : null;
+        const provenance: ProvenanceView = provenanceViewModule.formatProvenance({
+            ...(listing.githubCommit ? {githubCommit: listing.githubCommit} : {}),
+            ...(listing.githubRepo ? {githubRepo: listing.githubRepo} : {}),
+            ...(listing.buildUrl ? {buildUrl: listing.buildUrl} : {}),
+            ...(listing.buildLabel ? {buildLabel: listing.buildLabel} : {}),
+        });
         const build: ReleaseBuildVersion = new MavenVersion(coordinates.version).display();
         const dependency: string = MavenPageController.dependencyXml(coordinates, listing.packaging);
         const mainFile: MavenRepoFileMetadata | null = listing.files.find((file) => file.fileName.endsWith(`.${listing.packaging}`)) ?? listing.files[0] ?? null;
         const hasReadme: boolean = aboutHtml !== null;
-        const commitSha: string | null = source.githubCommit || null;
         const result: MavenPackageView = {
             repositoryName,
             groupId: coordinates.groupId,
@@ -554,10 +558,11 @@ export class MavenPageController {
             projectUrl: MavenPageController.safeUrl(listing.projectUrl),
             scmUrl: MavenPageController.safeUrl(listing.scmUrl),
             licenseText: listing.licenses.length > 0 ? listing.licenses.join(", ") : null,
-            repoUrl,
-            commitSha,
-            shortCommitSha: commitSha ? commitSha.slice(0, 8) : null,
-            commitUrl: repoUrl && commitSha ? `${repoUrl}/commit/${commitSha}` : null,
+            provenance,
+            repoUrl: provenance.repoUrl,
+            commitSha: provenance.commitSha,
+            shortCommitSha: provenance.shortCommitSha,
+            commitUrl: provenance.commitUrl,
             versions: entries.map((entry, index) => {
                 const entryDownloads: number = countsByVersion.get(entry.coordinates.version)?.downloadCount ?? 0;
                 return {

@@ -6,8 +6,11 @@ import {marked} from "marked";
 import {HtmlPage} from "@/http/pages/html-page";
 import type {HtmlPageBreadcrumb, HtmlPageLocation} from "@/http/pages/html-page";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
 import type {Actor} from "@/core/auth/actor";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import type {PypiProject} from "@/modules/pypi/model/pypi-project";
 import type {PypiRelease} from "@/modules/pypi/model/pypi-release";
 import type {PypiDistribution} from "@/modules/pypi/model/pypi-distribution";
@@ -148,6 +151,7 @@ type PypiProjectView = {
     install: string;
     projectUrl: string | null;
     license: string | null;
+    provenance: ProvenanceView;
 };
 
 // =====================================================================================================================
@@ -452,6 +456,7 @@ export class PypiView {
         canWithdraw: boolean,
         counts: PackageVersionDownloads[],
         csrfToken: string,
+        source?: TransactionSource,
     ): string {
         const featured: PypiRelease = PypiView.featured(releases);
         const metadata: PypiDistribution["metadata"] = selected.files[0].metadata;
@@ -514,6 +519,7 @@ export class PypiView {
             install: `python -m pip install --index-url ${url.href} '${project.normalizedName}==${selected.version.value}'`,
             projectUrl: metadata.projectUrl(),
             license: metadata.license || null,
+            provenance: provenanceViewModule.formatProvenance(source),
         });
         const result: string = this.page(metadata.project.name, content, actor, [
             {

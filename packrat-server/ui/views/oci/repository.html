@@ -28,6 +28,10 @@
 
 <div class="provenance-bar">
     <span>Updated <strong>{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</strong></span>
+    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
     <span>Media type <code>{{mediaType}}</code></span>
     {{#artifactType}}<span>Artifact <code>{{artifactType}}</code></span>{{/artifactType}}
     <span>Pulls <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
@@ -78,6 +82,11 @@
                                         <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}{{#isSelected}} is-selected{{/isSelected}}">{{name}}</a>
                                         {{/tags}}
                                     </div>
+                                    {{#provenance.hasProvenance}}
+                                    <div class="pkg-summary-line">
+                                        {{#provenance.commitUrl}}Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}Commit <code>{{provenance.shortCommitSha}}</code>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{#provenance.buildUrl}}{{#provenance.commitSha}} &middot; {{/provenance.commitSha}}Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a>{{/provenance.buildUrl}}
+                                    </div>
+                                    {{/provenance.hasProvenance}}
                                 </td>
                                 <td class="nowrap-cell">
                                     <span class="inline-flex-cell"><a href="{{digestUrl}}" title="{{digest}}"><code>{{shortDigest}}</code></a> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
@@ -147,6 +156,10 @@
             <div class="rail-row"><span class="rail-label">Tagged versions</span><span class="kv-val mono-small">{{taggedVersionCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Tags</span><span class="kv-val mono-small">{{tagCount}}</span></div>
             <div class="rail-row"><span class="rail-label">Manifests</span><span class="kv-val mono-small">{{manifestCount}}</span></div>
+            {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+            {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
             <div class="rail-row"><span class="rail-label">Credentials</span><span class="kv-val"><a href="/account/keys">API keys &rarr;</a></span></div>
         </div>
         {{#deletion}}

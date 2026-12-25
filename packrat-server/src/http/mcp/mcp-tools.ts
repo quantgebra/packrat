@@ -1232,6 +1232,8 @@ export class McpTools {
                         source: {
                             ...(release.githubRepo ? {githubRepo: release.githubRepo} : {}),
                             ...(release.githubCommit ? {githubCommit: release.githubCommit} : {}),
+                            ...(release.buildUrl ? {buildUrl: release.buildUrl} : {}),
+                            ...(release.buildLabel ? {buildLabel: release.buildLabel} : {}),
                         },
                         downloadCount: countsByVersion.get(release.version)?.downloadCount ?? 0,
                         fileCount: release.files.length,
@@ -1404,7 +1406,7 @@ export class McpTools {
                         publishedAt: tag.updatedAt.toISOString(),
                         publishedBy: null,
                         transactionId: null,
-                        source: {},
+                        source: tag.manifest.effectiveSource(),
                         downloadCount: countsByVersion.get(tag.name)?.downloadCount ?? 0,
                         fileCount: 1,
                         digest: tag.manifest.digest,
@@ -1420,7 +1422,7 @@ export class McpTools {
                             publishedAt: manifest.createdAt.toISOString(),
                             publishedBy: null,
                             transactionId: null,
-                            source: {},
+                            source: manifest.effectiveSource(),
                             downloadCount: countsByVersion.get(manifest.digest)?.downloadCount ?? 0,
                             fileCount: 1,
                             digest: manifest.digest,
@@ -1604,7 +1606,7 @@ export class McpTools {
                 publishedAt: loaded.manifestEntity.createdAt.toISOString(),
                 publishedBy: null,
                 transactionId: null,
-                source: {},
+                source: loaded.manifestEntity.effectiveSource(),
                 totalDownloads: loaded.totalDownloads,
                 files: [
                     {
@@ -1686,6 +1688,8 @@ export class McpTools {
                         source: {
                             ...(release.githubRepo ? {githubRepo: release.githubRepo} : {}),
                             ...(release.githubCommit ? {githubCommit: release.githubCommit} : {}),
+                            ...(release.buildUrl ? {buildUrl: release.buildUrl} : {}),
+                            ...(release.buildLabel ? {buildLabel: release.buildLabel} : {}),
                         },
                         totalDownloads: versionDownloads?.downloadCount ?? 0,
                         files,

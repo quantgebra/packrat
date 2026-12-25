@@ -27,6 +27,7 @@ import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
 import type {Actor} from "@/core/auth/actor";
+import type {PublishedVersion} from "@/core/catalog/catalog-reader";
 import type {IncomingFile} from "@/core/transactions/transaction-publisher";
 
 // =====================================================================================================================
@@ -58,10 +59,11 @@ type ListingsAndDownloads = {
 };
 
 // =====================================================================================================================
-// what a project's page shows: its releases and their download sums.
+// what a project's page shows: its releases, their download sums, and their catalog provenance records.
 type ReleasesAndDownloads = {
     releases: PypiRelease[];
     counts: PackageVersionDownloads[];
+    publishedVersions: Map<string, PublishedVersion>;
 };
 
 // =====================================================================================================================
@@ -381,11 +383,12 @@ export class PypiController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // a project's releases and download sums, read in the request's transaction.
+    // a project's releases, download sums, and catalog provenance records, read in the request's transaction.
     private async browserProjectPage(entityManager: EntityManager, project: PypiProject): Promise<ReleasesAndDownloads> {
         const result: ReleasesAndDownloads = {
             releases: await this.pypiCatalog.releases(entityManager, project),
             counts: await this.downloadCounts(entityManager, project),
+            publishedVersions: await this.pypiRepository.publishedVersionsByKey(entityManager, project),
         };
         return result;
     }
@@ -416,6 +419,7 @@ export class PypiController {
         }
         const canWithdraw: boolean = PypiController.canWithdraw(req.auth!, project);
         const counts: PackageVersionDownloads[] = read.counts;
+        const selectedPublished: PublishedVersion | undefined = read.publishedVersions.get(selected.version.key);
         res.type("html").send(this.pypiView.browserProject(
             project,
             releases,
@@ -425,6 +429,7 @@ export class PypiController {
             canWithdraw,
             counts,
             req.loginSession?.csrfToken ?? "",
+            selectedPublished?.source,
         ));
     }
 

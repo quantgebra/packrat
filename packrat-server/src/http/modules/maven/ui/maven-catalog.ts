@@ -29,6 +29,8 @@ export type MavenPackageListing = {
     createdBy: string;
     githubCommit: string | null;
     githubRepo: string | null;
+    buildUrl: string | null;
+    buildLabel: string | null;
     // human-readable package name from the POM, when present.
     name: string | null;
     // human-readable package description from the POM, when present.
@@ -86,6 +88,8 @@ export class MavenCatalog {
             createdBy: release.createdBy,
             githubCommit: release.githubCommit ?? null,
             githubRepo: release.githubRepo ?? null,
+            buildUrl: release.buildUrl ?? null,
+            buildLabel: release.buildLabel ?? null,
             name: release.name ?? null,
             description: release.description ?? null,
             projectUrl: release.url ?? null,

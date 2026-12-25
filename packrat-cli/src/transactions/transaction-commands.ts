@@ -3,19 +3,21 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {Command, Option} from "commander";
 import type {PackRatClient} from "@/client/packrat-client";
-import {BuildInfoSchema, TransactionSourceInputSchema} from "@/client/protocol";
+import {BuildInfoSchema} from "@/client/protocol";
 import type {TransactionSourceInput, TransactionJsonType, UploadJsonType} from "@/client/protocol";
 import type {CliOutput, OutputOptions} from "@/infrastructure/cli-output";
 import {ArtifactFiles} from "@/artifacts/artifact-files";
+import * as provenanceFlags from "@/provenance/provenance-flags";
+import type {ProvenanceFlags} from "@/provenance/provenance-flags";
 
 // =====================================================================================================================
-type StartOptions = OutputOptions & {out?: string};
+type StartOptions = OutputOptions & ProvenanceFlags & {out?: string};
 // =====================================================================================================================
 type UploadOptions = OutputOptions & {package: string; version: string; buildinfo: string};
 // =====================================================================================================================
 type StatusOptions = OutputOptions & {field?: string};
 // =====================================================================================================================
-type MetadataOptions = OutputOptions & {githubRepo?: string; githubCommit?: string};
+type MetadataOptions = OutputOptions & ProvenanceFlags;
 
 // =====================================================================================================================
 export class TransactionCommands {
@@ -42,6 +44,7 @@ export class TransactionCommands {
     // -----------------------------------------------------------------------------------------------------------------
     // reserve the receipt before contacting the server, so an existing receipt is never replaced by a new upload.
     private async start(options: StartOptions): Promise<void> {
+        const initialSource: TransactionSourceInput | undefined = provenanceFlags.resolveOptionalProvenance(options);
         const packRatClient: PackRatClient = this.client();
         const destination: string | undefined = options.out ? path.resolve(options.out) : undefined;
         let descriptor: number | undefined;
@@ -51,7 +54,7 @@ export class TransactionCommands {
                 fs.mkdirSync(path.dirname(destination), {recursive: true});
                 descriptor = fs.openSync(destination, "wx", 0o600);
             }
-            report = await packRatClient.start();
+            report = await packRatClient.start(initialSource);
             if (descriptor !== undefined) {
                 fs.writeFileSync(descriptor, `${JSON.stringify(report, null, 2)}\n`);
                 fs.fsyncSync(descriptor);
@@ -79,12 +82,15 @@ export class TransactionCommands {
     // direct handlers make the lifecycle visible without an operation-name dispatcher or command aliases.
     register(program: Command): void {
         const group: Command = program.command("transaction").description("Start, inspect, upload, commit, or cancel a PackRat upload");
-        group.command("start").description("Create an empty transaction and print its ID; no files are published")
-            .option("--out <file>", "Save the transaction report for retries; refuses to overwrite an existing file")
-            .action(async (_options: StartOptions, command: Command) => {
-                const options: StartOptions = command.optsWithGlobals<StartOptions>();
-                await this.start(options);
-            });
+        const startCommand: Command = group
+            .command("start")
+            .description("Create an empty transaction and print its ID; no files are published")
+            .option("--out <file>", "Save the transaction report for retries; refuses to overwrite an existing file");
+        provenanceFlags.addProvenanceOptions(startCommand);
+        startCommand.action(async (_options: StartOptions, command: Command) => {
+            const options: StartOptions = command.optsWithGlobals<StartOptions>();
+            await this.start(options);
+        });
         group.command("status").description("Show server state, accepted files, and upload URL").argument("<id>", "Transaction ID")
             .addOption(new Option("--field <name>", "Print one report field").choices(["id", "status", "expiresAt", "uploadUrl", "source", "files"]))
             .action(async (id: string, _options: StatusOptions, command: Command) => {
@@ -111,15 +117,15 @@ export class TransactionCommands {
             .action(async (id: string, _options: OutputOptions, command: Command) => {
                 this.cliOutput.transaction(await this.client().cancel(id), command.optsWithGlobals<OutputOptions>());
             });
-        group.command("update-metadata").description("Record the GitHub repository and commit an open transaction's files were built from")
-            .argument("<id>").option("--github-repo <url>", "GitHub repository").option("--github-commit <sha>", "GitHub commit")
-            .action(async (id: string, _options: MetadataOptions, command: Command) => {
-                const options: MetadataOptions = command.optsWithGlobals<MetadataOptions>();
-                const metadata: TransactionSourceInput = TransactionSourceInputSchema.parse({
-                    githubRepo: options.githubRepo,
-                    githubCommit: options.githubCommit,
-                });
-                this.cliOutput.transaction(await this.client().updateMetadata(id, metadata), options);
-            });
+        const metadataCommand: Command = group
+            .command("update-metadata")
+            .description("Record the GitHub repository, commit, and CI build URL an open transaction's files were built from")
+            .argument("<id>");
+        provenanceFlags.addProvenanceOptions(metadataCommand);
+        metadataCommand.action(async (id: string, _options: MetadataOptions, command: Command) => {
+            const options: MetadataOptions = command.optsWithGlobals<MetadataOptions>();
+            const metadata: TransactionSourceInput = provenanceFlags.resolveRequiredProvenance(options);
+            this.cliOutput.transaction(await this.client().updateMetadata(id, metadata), options);
+        });
     }
 }

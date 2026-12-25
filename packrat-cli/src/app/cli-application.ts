@@ -13,6 +13,7 @@ import type {ApiKeyWhoamiJsonType} from "@/client/protocol";
 import {TransactionCommands} from "@/transactions/transaction-commands";
 import {ArtifactCommands} from "@/artifacts/artifact-commands";
 import {MavenCommands} from "@/maven/maven-commands";
+import {ProvenanceCommands} from "@/provenance/provenance-commands";
 import {PypiCommands} from "@/pypi/pypi-commands";
 
 // =====================================================================================================================
@@ -94,6 +95,7 @@ export class CliApplication {
         this.registerLocalCommands();
         new MavenCommands(this.cliOutput).register(this.program);
         new TransactionCommands(client, this.cliOutput).register(this.program);
+        new ProvenanceCommands(client, this.cliOutput).register(this.program);
         new ArtifactCommands(client, this.cliOutput).register(this.program);
         new PypiCommands(client, this.cliConfiguration, this.cliOutput).register(this.program);
         this.addSharedOptions(this.program);

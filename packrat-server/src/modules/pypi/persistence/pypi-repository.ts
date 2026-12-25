@@ -101,6 +101,21 @@ export class PypiRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // published catalog version records of a project keyed by normalized version key, including provenance metadata.
+    async publishedVersionsByKey(
+        entityManager: EntityManager,
+        project: PypiProject,
+    ): Promise<Map<string, PublishedVersion>> {
+        const versions: PublishedVersion[] = await this.catalogReader.versions(
+            entityManager,
+            this.mount,
+            project.normalizedName,
+        );
+        const result: Map<string, PublishedVersion> = new Map(versions.map((entry) => [entry.version, entry]));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // every published file of a project, release by release in the order they were published.
     async files(entityManager: EntityManager, project: PypiProject): Promise<PypiDistribution[]> {
         const versions: PublishedVersion[] = await this.catalogReader.versions(entityManager, this.mount, project.normalizedName);
