@@ -1,134 +1,510 @@
 # PackRat
 
-PackRat is a lightweight, self-hosted artifact repository built on Express. It serves Maven releases, NuGet packages,
-Python packages, npm packages, OCI images and artifacts, and generic versioned build artifacts. It runs as one Docker
-container with one data volume: a SQLite database by default, or Postgres when configured.
+<p>
+  <img src="./docs/images/overview-dashboard.png" alt="PackRat — Multi-format artifact repository overview" width="1440" style="max-width: 100%;">
+</p>
 
-## What it is
+**A lightweight, self-hosted multi-format artifact repository with atomic publish transactions, clickable CI build provenance, and built-in MCP & agent skills.**
 
-- A single Express application that speaks the wire protocols real package-management tooling already expects —
-  `mvn`/Gradle-compatible Maven repository endpoints (`/maven/<repository>`, with `releases` by default)
-  NuGet's v3 protocol (`/nuget/main/v3`), the npm registry protocol (`/npm/main`), and the OCI distribution protocol
-  (`/v2`) — plus a generic, zip-based artifact store (`/artifacts/main`) for build outputs that don't fit another ecosystem.
-- A companion browser UI (`/maven-ui`, `/oci-ui`, `/llm-tools`, `/account/keys`, `/account`, `/admin/auth`,
-  `/admin/roles`, `/admin/users`, `/monitoring`) for humans to browse published packages, inspect download history,
-  download agent skills and configure MCP clients, manage personal API keys, and — for administrators — manage OIDC
-  providers, RBAC roles and permission rules, service accounts, and API keys.
-- Artifact bytes live on disk; the database (SQLite by default, Postgres as an option) holds accounts, service accounts,
-  sessions, API keys, RBAC roles and permission rules, audit history, transactions and the catalog of what was published
-  — never the bytes.
+PackRat speaks the native wire protocols of Maven, npm, NuGet v3, PyPI (PEP 503), and OCI containers & artifacts (`/v2/`), alongside a versioned Generic Artifacts store—all inside one Node.js server and one persistent `/data` volume backed by SQLite or PostgreSQL. Multi-file releases stage inside atomic transactions, verify checksums before becoming visible, and carry clickable links back to their source repository, Git commit, and CI workflow run without requiring JVM clusters, external search nodes, or object-store infrastructure.
 
-## Who it's for
+<details>
+  <summary><strong>View more screenshots</strong></summary>
+  <br>
+  <p><strong>OCI container registry — consolidated tag pills, digest pull commands, and clickable GitHub &amp; CI build provenance</strong></p>
+  <img src="./docs/images/oci-repository-provenance.png" alt="PackRat — OCI container repository with consolidated tags and build provenance" width="100%">
+  <br><br>
+  <p><strong>Maven release workbench — verified checksum sidecars, copyable POM snippet, and release provenance</strong></p>
+  <img src="./docs/images/maven-release-provenance.png" alt="PackRat — Maven release detail view with checksum sidecars and build provenance" width="100%">
+  <br><br>
+  <p><strong>Unified RBAC — server-maintained repository publish roles, path-prefix rules, and OIDC group mappings</strong></p>
+  <img src="./docs/images/rbac-roles-permissions.png" alt="PackRat — Unified RBAC roles, permission rules, and OIDC group mappings" width="100%">
+  <br><br>
+  <p><strong>AI &amp; LLM tools — one-command Agent Skills Discovery (<code>npx skills</code>) and Streamable HTTP <code>/mcp</code> server</strong></p>
+  <img src="./docs/images/llm-tools-mcp.png" alt="PackRat — Built-in Agent Skills Discovery and Streamable HTTP MCP workbench" width="100%">
+</details>
 
-- CI pipelines (GitHub Actions, primarily) that publish Maven releases, npm/NuGet/PyPI packages, or OCI images as part
-  of a build, authenticating with an API key issued to a repository-scoped service account rather than a human login.
-- Engineers who need to browse what's been published, inspect an artifact's provenance (who built it, from which
-  commit, when) — through the browser UI, signed in with an account of the server.
-- Anyone who'd rather run a small, self-hosted repository tailored to their own audit workflow than
-  operate a heavier general-purpose artifact manager.
+<br>
 
-## What it does
+[**Quick Start**](#quick-start) · [**Why PackRat**](#why-packrat) · [**Features**](#features) · [**AI & MCP**](#ai-and-mcp-integration) · [**Architecture**](#repository-structure) · [**Docker**](#building-docker-images)
 
-- **Maven**: releases through transactional multi-file uploads (jar/pom/checksums/classified artifacts, staged then
-  committed atomically). Every checksum is validated against the actual uploaded bytes at commit time, not just
-  trusted from the client. Snapshots and promotion are not supported for now: a `-SNAPSHOT` deploy is refused with
-  `snapshots_not_supported`.
-- **NuGet**: a v3-protocol feed (service index, package content, flat container) that standard NuGet/`dotnet`
-  tooling can push to and restore from directly.
-- **npm**: a registry (`/npm/main`) that `npm publish` and `npm install` use directly, with an upload key as the
-  registry's `_authToken`; scoped and unscoped packages, sealed versions, and package documents generated from the
-  catalog. See [npm packages](packrat-server/docs/npm/README.md).
-- **OCI**: a private distribution registry (`/v2`) for container images, Helm charts and other OCI artifacts, with
-  resumable digest-checked uploads, multi-architecture indexes, mutable tags and byte-range pulls. Its browser catalog
-  (`/oci-ui`) lists repositories, tags and manifests and supplies pull-by-tag and pull-by-digest commands. See
-  [OCI registry](packrat-server/docs/oci/README.md).
-- **Generic artifacts**: a package/version/artifact model for build outputs that aren't Maven or NuGet coordinates —
-  zip bundles of build outputs, with build-info metadata (source commit, tool versions) attached per version. A
-  generic package is only a generic package; to publish a NuGet package, push one to the NuGet feed.
-- **Browsing and auditing**: a web UI listing every published Maven release and its provenance, an
-  audit-log viewer, and self-service API-key management for each user.
-- **Access control**: local password accounts and OIDC providers for the browser UI (`/admin/auth`), with RBAC roles,
-  permission rules, and provider-group mappings managed at `/admin/roles`, and users and non-interactive service
-  accounts managed at `/admin/users`. PackRat maintains server-made repository publish roles (`publish:all`,
-  `publish:maven:releases`, `publish:npm:main`, `publish:oci:main`, etc.) alongside custom sub-path publish rules.
-  Signed-in users mint multiple named `pr_...` API keys on `/account/keys` (with optional expiration and optional
-  read-only ceiling), while administrators also issue named keys for service accounts (`service:<username>`). Secrets
-  are revealed once and only their SHA-256 hashes are stored, with last-used timestamps tracked and per-key revocation
-  or whole-account disablement at any time. Administrators can delete unused Maven releases or packages when they have
-  no recorded downloads or same-repository dependents, and administrators or scoped OCI publish keys can soft-delete
-  unused OCI repositories (with zero recorded pulls) while leaving shared CAS blobs intact.
-- **Agent skills and MCP**: ships version-matched agent skills (`@quantgebra/packrat-skills`: `packrat-packages` and
-  `packrat-server`, installable directly from a running server with `npx skills add <server-url>` via
-  `/.well-known/agent-skills/index.json` or downloadable as `/api/skills.tar.gz`) and a built-in read-only Streamable
-  HTTP Model Context Protocol endpoint (`/mcp`) documented at `/llm-tools`.
+<p>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
+  </a>
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.x">
+  <img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white" alt="Node.js 22.13+">
+  <img src="https://img.shields.io/badge/HTTP-Express%205-000000?logo=express&logoColor=white" alt="Express 5">
+  <img src="https://img.shields.io/badge/database-SQLite%20%7C%20PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="SQLite or PostgreSQL">
+  <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Skills-7C3AED" alt="MCP and Agent Skills">
+  <img src="https://img.shields.io/badge/status-active-brightgreen" alt="Active status">
+  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Self-hosted Docker">
+</p>
 
-## Why
+---
 
-- **Protocol-compatible, not protocol-reinvented.** Publishing and consuming artifacts should work with the tools
-  teams already use — `mvn deploy`, `dotnet nuget push`, `npm publish` — rather than requiring a bespoke client.
-- **One container, one volume.** The default installation keeps its SQLite database and every repository's files
-  under `/data`; there is no database server to run. Installations that want several server processes can use
-  Postgres instead.
-- **Transactions prevent partial publishes.** A release's files are staged under an open transaction and only
-  become visible on an explicit commit that validates every declared file and checksum is present — a failed or
-  interrupted upload can't leave a half-published, broken release in the repository.
+## About PackRat
 
-## Packages
+Most teams publishing private packages across languages end up choosing between two painful extremes: stitching together four or five single-language daemons behind custom reverse-proxy rules, or operating a heavy multi-service platform that demands multi-gigabyte JVM heaps, Elasticsearch/OpenSearch indexing clusters, Redis coordination, S3/MinIO object-store clusters, and dedicated format-routing gateways. PackRat replaces that sprawl with a single Express 5 process that stores immutable artifact bytes on local disk and keeps catalog metadata, transactions, accounts, RBAC rules, download counters, and audit logs in SQLite (by default) or PostgreSQL.
 
-All three workspace packages are published to public npm under `@quantgebra/*` (`latest` on `v*` release tags, `dev` on `main`):
+PackRat keeps a strict boundary between the server and clients:
 
-| Package | CLI binary | Purpose |
-| --- | --- | --- |
-| [`@quantgebra/packrat-server`](packrat-server/README.md) | `packrat-server` | Express artifact repository server, browser UI, `/mcp` endpoint, and `packrat-server auth` recovery CLI. |
-| [`@quantgebra/packrat-cli`](packrat-cli/README.md) | `packrat` | Multi-profile CLI for API key verification (`whoami`), upload transactions, `buildinfo`, Maven settings, PyPI uploads, and generic artifact downloads. |
-| [`@quantgebra/packrat-skills`](packrat-skills/README.md) | `packrat-skills` | Official LLM agent skills (`packrat-packages` and `packrat-server`) and local skill installer. |
+- **On the PackRat server (`@quantgebra/packrat-server`)**: The server owns the content-addressed blob stores (`blobs/` and `oci/` under `PACKRAT_DATA_ROOT`), the relational catalog and transaction state (`packrat.db` or `DATABASE_URL`), native wire-protocol endpoints (`/maven/<repo>`, `/npm/main`, `/nuget/main/v3/index.json`, `/pypi/main/simple/`, `/v2/`, and `/artifacts/main`), write-once provenance storage (`PUT /api/provenance`), local and OIDC authentication, path-scoped RBAC, the server-rendered Mustache Web UI, public Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and the read-only Streamable HTTP MCP endpoint (`/mcp`).
+- **On PackRat clients (`@quantgebra/packrat-cli` and standard ecosystem tools)**: Standard package managers (`mvn`, Gradle, `npm`, `pnpm`, `yarn`, `dotnet nuget`, `pip`, `uv`, `twine`, `docker`, `podman`, `oras`, `helm`) install and publish directly over their native HTTP protocols using `pr_...` API keys. The companion `packrat` CLI (storing named server profiles in `~/.packrat/config.yaml` or reading `PACKRAT_API_KEY` from CI secrets) drives explicit multi-file transactions (`start` &rarr; `upload` &rarr; `status` &rarr; `commit` or `cancel`), generates `buildinfo.json` declarations, and attaches GitHub/CI build provenance (`packrat provenance set --github-env`) even when native tools do not carry provenance metadata.
 
-## Development
+*Your packages. Your infrastructure. Atomic publishes with end-to-end provenance.*
 
-This repository is a pnpm workspace with three packages: `packrat-server/` (the `@quantgebra/packrat-server` Express
-server), `packrat-cli/` (the `@quantgebra/packrat-cli` command-line client), and `packrat-skills/` (the
-`@quantgebra/packrat-skills` agent skills package).
+## Who PackRat is for
 
-- `pnpm --filter @quantgebra/packrat-server dev` — starts the server locally with hot reload, using `packrat-server/.env.dev` for configuration.
-- `pnpm test` — runs every package's tests; the server's run on an in-memory SQLite database, or on Postgres when
-  `TEST_DATABASE_URL` names one.
-- `pnpm --filter @quantgebra/packrat-server build` and `pnpm --filter @quantgebra/packrat-server start` — compiles and runs the production build.
+- **Polyglot engineering teams** publishing internal libraries, CLIs, SDKs, and container images across Java/Kotlin, TypeScript/Node.js, .NET, Python, Go/Rust binaries, and Docker/OCI from one private server.
+- **CI/CD pipelines (such as GitHub Actions)** that authenticate with repository-scoped service-account API keys (`service:<username>`), stage multi-file releases atomically so failed jobs never expose half-published versions, and link every published artifact back to its commit and CI build run.
+- **Platform and security operators** who want OIDC single sign-on, path-scoped publish permissions, read-only workstation API keys, and a queryable audit log without running an external identity proxy or search cluster.
+- **Teams adopting AI coding agents** (Claude Code, Antigravity, Cursor, Kimi Code, Codex) that benefit from live, read-only `/mcp` catalog inspection and version-matched `SKILL.md` operational guides served directly by the registry.
 
-The database is SQLite in `packrat.db` under the data root unless `DATABASE_URL` is a `postgres://` URL. The server
-creates and updates its tables when it starts; until PackRat is released there are no migrations, and existing data is
-not converted. On its first start the server logs a link where the first administrator, `admin`, chooses a password;
-see `packrat-server/docs/sign-in.md` for that, invitations and the `auth` command. Maven
-upload flow details are in `packrat-server/docs/packrat-maven-upload-guide.md`. CI publishes with a service-account API
-key that an administrator creates via `/admin/users` and `/account/keys/new`, stored as the CI secret
-(`PACKRAT_API_KEY`).
+**Design sweet spot**: First-party private package and container hosting for small-to-mid-sized organizations and platform teams (tens to thousands of internal packages and container images on fast local SSD/NVMe storage, deployed as a single container with SQLite or horizontally backed by PostgreSQL).
 
-### Docker
+## Why PackRat
 
-Build and start the example Compose configuration from the repository root:
+- **Native protocols, zero bespoke wrappers for consumers**: Developers install packages and pull images with unmodified `mvn`, Gradle, `npm`, `pnpm`, `dotnet`, `pip`, `uv`, `docker`, and `helm`.
+- **Atomic multi-file transactions**: Multi-file releases (Maven POM + JAR + sources + checksums, Python wheels + sdists, Generic Artifact bundles) stage inside an isolated transaction and publish together in one commit only after every file and digest validates.
+- **First-class CI provenance across every format**: Even ecosystems whose native push protocols omit CI run links (`docker push`, `npm publish`, `dotnet nuget push`, `twine`) get clickable source repo, commit SHA, and CI workflow run links via `packrat provenance set --github-env`.
+- **Single container, single `/data` volume**: Runs unprivileged (`10002:10002` by default, or any host `UID:GID` via `libnss_wrapper`) with read-only root filesystem compatibility and zero mandatory external services.
 
-```sh
-docker compose -f docker/compose.yaml up --build -d
-docker compose -f docker/compose.yaml logs packrat
+| Approach | Correctness & operational gaps | Performance vs. PackRat |
+| :--- | :--- | :--- |
+| **DIY S3 buckets & static index scripts** | Concurrent CI jobs overwrite index manifests (`maven-metadata.xml`, PEP 503 HTML, npm packuments) with race conditions; interrupted uploads leave partial releases visible; no RBAC, audit log, or OCI `/v2/` support. | Rebuilding and re-uploading full index files scales as `O(N)` per publish across object-store round trips; PackRat commits catalog metadata transactionally in `O(Δ)` staged files. |
+| **Separate single-format daemons** *(Verdaccio + pypiserver + BaGetter + Distribution)* | Four+ containers, separate credential stores, inconsistent auth/OIDC support, no shared audit trail, and no unified UI or cross-format provenance links. | Multiple runtimes multiply idle memory and cold-start overhead; PackRat serves all six formats from one Node.js event loop and one shared blob/database pool. |
+| **Heavy enterprise suites** *(Nexus Repository / Artifactory)* | Multi-GB JVM heap baselines, embedded or external search clusters, complex upgrade paths, and heavyweight UI workflows for straightforward first-party publishing. | Seconds-to-minutes startup and search-index lag; PackRat starts in under a second and queries indexed SQLite WAL / PostgreSQL tables directly with zero indexing delay. |
+| **Cloud SaaS registries** *(GitHub Packages / cloud artifact feeds)* | Artifacts and container layers traverse external WAN links on every CI build and cluster pull; format coverage is uneven (e.g., missing PyPI or generic bundles) and tied to vendor seat/egress pricing. | WAN latency and registry rate limits slow image pulls and dependency restores; PackRat streams blobs straight from local LAN/VPC NVMe disk at wire speed. |
+
+### Why PackRat is fast
+
+- **Zero-copy content-addressed commits (`O(1)` blob promotion)**: Uploaded files are hashed once into SHA-256 content-addressed storage (`blobs/` and `oci/blobs/`). Committing a transaction validates digests and flips relational catalog pointers in a single database transaction without copying or repacking archive bytes.
+- **Direct disk streaming with `ETag` and byte-range support**: Package tarballs, wheels, JARs, and OCI layers never live inside SQL `BLOB` columns; Express streams immutable files directly from the filesystem with strong SHA-256 `ETag` headers and OCI HTTP `Range` support.
+- **No external search-cluster hop**: SQLite runs in `WAL` (write-ahead logging) mode so concurrent readers never block on writers, and package indexes are served from normalized catalog tables in single-digit milliseconds.
+- **Non-blocking telemetry**: Download counters and audit events flush asynchronously outside the critical transfer path so download throughput is never throttled by telemetry writes.
+
+PackRat trades distributed multi-region storage engines for direct local-disk simplicity, giving single-server and VPC-local deployments immediate consistency and minimal operational overhead.
+
+### What PackRat is not
+
+- **Not a caching upstream proxy or mirror**: PackRat hosts your own first-party releases; it does not proxy or cache Maven Central, npmjs.org, pypi.org, nuget.org, or Docker Hub. Configure public registries alongside PackRat in client configs (such as `--extra-index-url` or scoped `.npmrc` entries).
+- **Not a mutable Maven `-SNAPSHOT` scratchpad**: Maven repositories in PackRat are release-only (`-SNAPSHOT` versions are rejected with `snapshots_not_supported`) so every published coordinate is immutable and reproducible.
+- **Not a CVE scanner or SBOM policy engine**: PackRat verifies cryptographic digests, enforces RBAC publish scopes, and links artifacts to CI build provenance; pair it with dedicated scanners (such as Trivy or Grype) in CI for vulnerability gating.
+
+## Concepts
+
+| Concept | What it is |
+| :--- | :--- |
+| **Mount** | A two-segment namespace path (`/<module>/<repository>`, such as `/maven/releases`, `/npm/main`, `/nuget/main`, `/pypi/main`, `/oci/main`, `/artifacts/main`) binding a format module to an isolated repository catalog. |
+| **Transaction** | A 24-hour isolated staging area (`POST /transactions` &rarr; `/transactions/<id>/...`) owned by the opening API key identity. Staged files remain invisible to consumers until `POST /transactions/<id>/commit` atomically validates and publishes them. |
+| **Content-Addressed Blob (CAS)** | Immutable on-disk storage keyed by SHA-256 digest. Identical bytes uploaded across tags or repositories are stored once; soft-deleting an unused OCI repository removes its pointer rows while leaving shared CAS blobs intact. |
+| **Sealed Version vs. OCI Tag** | Published catalog package versions (Maven, npm, NuGet, PyPI, Generic Artifacts) and OCI `sha256:...` manifests are immutable (`409 version_exists` on duplicate publish). OCI tags (such as `latest` or `main`) are mutable pointers to immutable manifests, consolidated by digest in the UI. |
+| **Build Provenance** | Validated `githubRepo`, `githubCommit`, `buildUrl`, and `buildLabel` metadata recorded at transaction publish time or write-once post-publish via `PUT /api/provenance` (`packrat provenance set`), rendered as clickable links in every UI and `/mcp` response. |
+| **Service Account & Key Ceiling** | Non-interactive identities (`service:<username>`) own CI API keys (`pr_...`), while human users mint personal `pr_...` keys with an optional **read-only ceiling** that strips publish capabilities for safe workstation and LLM agent use. |
+| **Publish Role & Grant Rule** | Server-maintained roles (`publish:all`, `publish:maven:releases`, `publish:oci:main`, etc.) grant whole-repository write access, while custom roles carry path-prefix rules (e.g. `publish` on `/oci/main/platform`) and OIDC group mappings. |
+
+## Features
+
+### Multi-format native package registries
+- **Maven (`/maven/<repository>`)**: Default `releases` repository plus administrator-created repositories; validates `.sha1`/`.md5`/`.sha256`/`.sha512` checksums against real bytes on commit and generates `maven-metadata.xml` dynamically.
+- **npm (`/npm/main`)**: Scoped (`@org/pkg`) and unscoped packages; extracts `package.json` directly from the uploaded `.tgz` tarball and computes `shasum` (SHA-1) and Subresource Integrity (`sha512-...`) server-side.
+- **NuGet v3 (`/nuget/main/v3/index.json`)**: Service index, registration leaves, flat-container downloads, search query endpoint, and `dotnet nuget push` (`PUT /nuget/main/api/v2/package` or transactional staging).
+- **PyPI (`/pypi/main/simple/`)**: PEP 503 simple repository index for `pip` and `uv`, transactional wheel/sdist upload via `twine` or `packrat pypi upload`, and PEP 592 release withdrawal (`data-yanked`) with mandatory reason tracking.
+- **OCI Distribution v1.1 (`/v2/`)**: Chunked and monolithic resumable blob uploads, multi-architecture image indexes, Helm charts, ORAS artifacts, `Range` blob reads, digest-consolidated tag UI, and safe zero-pull repository soft-deletion (`DELETE /api/oci/repositories/<name>`).
+- **Generic Artifacts (`/artifacts/main`)**: Versioned multi-file bundles verified against a `packrat.v1.buildinfo` SHA-256 manifest, downloadable individually or streamed as `<version>.zip`.
+
+### Atomic transactions & verifiable CI provenance
+- Explicit caller-driven transaction lifecycle (`start`, `upload`, `update-metadata`, `status`, `commit`, `cancel`) where no command implicitly triggers another step.
+- Automatic GitHub Actions environment detection (`--github-env`) populating repository URL, commit SHA, workflow run URL, and `<Workflow> #<RunNumber>` build label.
+- Write-once post-publish provenance API (`PUT /api/provenance` / `packrat provenance set`) enforcing scoped publish permissions for CI keys (`409 provenance_already_set` on non-admin overwrite) while allowing administrators to correct metadata.
+
+### Identity, OIDC SSO, and path-scoped RBAC
+- Local password authentication (with one-time invite and reset links via `packrat-server auth`) alongside multiple OpenID Connect (Authorization Code + PKCE) providers configured in the browser at `/admin/auth`.
+- Unified RBAC (`/admin/roles`) combining auto-maintained `publish:<module>:<repository>` roles, custom sub-path permission rules, and OIDC `groups` claim mappings (including pre-mapping groups before first login).
+- SHA-256 hashed `pr_...` API keys (`/account/keys`) with per-key expiration, last-used tracking, read-only ceilings, and self-inspection via `GET /api/whoami` (`packrat whoami`).
+
+### Server-rendered Workbench UI & audit monitoring
+- Fast, zero-SPA server-rendered Mustache pages with dark/light theme support, cross-ecosystem search, copyable install/pull snippets, dependency tables, README rendering (HTML-escaped before Markdown parsing), and relative/local timestamp formatting.
+- Safe cleanup controls: administrators can delete unpulled Maven releases/packages (checked for zero downloads and zero in-repository POM dependents) and unused OCI repositories without disturbing shared CAS blobs.
+- Structured audit log (`/monitoring`) recording authentication, key lifecycle, uploads, downloads, provenance updates, withdrawals, and permission refusals.
+
+### Built-in MCP server & Agent Skills Discovery
+- Stateless, read-only Streamable HTTP Model Context Protocol server at `POST /mcp` (`POST /api/mcp`) authenticated via `Authorization: Bearer pr_...`.
+- Public Agent Skills Discovery v0.2.0 endpoints (`/.well-known/agent-skills/index.json` and `/.well-known/skills/index.json`) serving SHA-256-verified `packrat-packages` and `packrat-server` skill archives matched to the running server version.
+
+## AI and MCP integration
+
+PackRat ships a stateless **Streamable HTTP MCP endpoint** at `/mcp` where every tool is strictly read-only (`readOnlyHint: true`). Authenticate MCP clients with a personal `pr_...` API key created on **Integrate &rarr; API keys** (`/account/keys/new`) with the **Read-only** ceiling enabled so coding assistants can search across all six formats, inspect versions, verify SHA-256 digests, read dependency manifests, and trace GitHub/CI build provenance without holding publish permissions. Ambient browser session cookies are rejected on `/mcp` with `401 Unauthorized`.
+
+| MCP Tool | Purpose |
+| :--- | :--- |
+| `get_server_info` | Inspect server version, build commit, enabled package modules, and active repository count. |
+| `list_repositories` | List active repository mounts (`mountPath`, client `endpointPath`, `browseUrl`, `packageCount`). |
+| `search_packages` | Search packages and OCI repositories across all enabled formats by coordinate, version, or description. |
+| `list_packages` | List packages within one mount (e.g. `/maven/releases`, `/npm/main`, `/oci/main`) with download totals. |
+| `list_package_versions` | List published versions or OCI tags/manifests of a package with timestamps, downloads, and `source` provenance. |
+| `get_package_version` | Inspect full version metadata, per-file SHA-256 hashes and sizes, dependencies, OCI descriptors, and provenance. |
+| `get_transaction` | Inspect an upload transaction's status, owner label, timestamps, provenance, and staged/committed files. |
+
+### Connecting an MCP client
+
+Store a read-only personal API key in `~/.config/packrat/credentials.env` (`chmod 600`), or pass it directly in your MCP client's `mcpServers` configuration (Claude Code `~/.claude.json` or `.mcp.json`, Cursor, Antigravity `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "packrat": {
+      "type": "http",
+      "url": "https://packrat.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer pr_..."
+      }
+    }
+  }
+}
 ```
 
-The first administrator's link is in the log. Everything PackRat keeps is under `/data`, which the example mounts from
-`docker/data`. The container never runs as `root`: it defaults to `10002:10002` (`PACKRAT_UID=10002`,
-`PACKRAT_GID=10002`), and you can override `PACKRAT_UID` and `PACKRAT_GID` at deployment time to run as any host system
-user. On Linux, create a bind-mounted data directory owned by your chosen `PACKRAT_UID:PACKRAT_GID` first:
+Or register PackRat in Claude Code from the terminal:
 
-```sh
-sudo install -d -o 10002 -g 10002 -m 750 docker/data
+```bash
+(
+  . ~/.config/packrat/credentials.env
+  claude mcp add --transport http packrat https://packrat.example.com/mcp \
+    --header "Authorization: Bearer ${PACKRAT_API_KEY:?Set PACKRAT_API_KEY in ~/.config/packrat/credentials.env}"
+)
 ```
 
-Set `DATABASE_URL=postgres://...` to keep the database in Postgres. Public links use each request's address, including
-the host and protocol forwarded by a reverse proxy. To use the published image instead of building locally:
+| Header / Variable | Required | Description |
+| :--- | :--- | :--- |
+| `Authorization` | Yes | `Bearer pr_<secret>` header sent to `POST https://packrat.example.com/mcp` (or `/api/mcp`). |
+| `PACKRAT_API_KEY` | Recommended | Environment variable holding `pr_<secret>` when using CLI helpers or `bearerTokenEnvVar` (such as in Kimi Code). |
 
-```sh
-PACKRAT_IMAGE=ghcr.io/quantgebra/packrat:latest docker compose -f docker/compose.yaml up -d
+### Installing bundled agent skills
+
+Install both version-matched skills (`packrat-packages` and `packrat-server`) directly from any running PackRat server using `npx skills` (no API key required for public discovery):
+
+```bash
+# Install all PackRat skills globally across detected coding agents:
+npx skills add https://packrat.example.com -g --skill '*' -y
+
+# Refresh installed skills after upgrading the PackRat server:
+npx skills update -g
 ```
 
-To build the image without Compose:
+For air-gapped environments or offline installation without `npx`:
 
-```sh
-docker build -f docker/Dockerfile -t packrat:local .
+```bash
+# Download the combined tarball with curl using a Bearer API key:
+mkdir -p ~/.agents/skills
+curl -fsSL -H "Authorization: Bearer ${PACKRAT_API_KEY:?}" \
+  https://packrat.example.com/api/skills.tar.gz | tar -xz -C ~/.agents/skills
+
+# Or install locally from the @quantgebra/packrat-skills npm package:
+npx @quantgebra/packrat-skills install
 ```
+
+## Quick Start
+
+1. **Start PackRat with Docker Compose and claim the administrator account**:
+
+   ```bash
+   # On Linux, create the persistent data directory owned by UID:GID 10002:10002 first:
+   sudo install -d -o 10002 -g 10002 -m 750 docker/data
+
+   docker compose -f docker/compose.yaml up --build -d
+   docker compose -f docker/compose.yaml logs packrat
+   ```
+
+   > **First-boot bootstrap**: When `packrat.db` has no accounts, PackRat creates the initial `admin` user and prints a one-time `/invite/<token>` password-setup URL to the container log. Open that URL in your browser (using `PACKRAT_ALLOW_INSECURE_HTTP=true` only if testing over plain local HTTP without TLS) to set your password.
+
+2. **Create a CI API key and configure the `packrat` CLI**:
+
+   Sign in to the Web UI (`http://127.0.0.1:3000`), create a service account on **Admin &rarr; Users** (`/admin/users/service-accounts/new`), assign it `publish:all` (or specific `publish:<module>:<repo>` roles), and mint an API key (`pr_...`) on **Integrate &rarr; API keys** (`/account/keys/new`). Then verify connectivity with the CLI:
+
+   ```bash
+   npm install --global @quantgebra/packrat-cli
+
+   export PACKRAT_API_KEY="pr_..."
+   packrat config set-server http://127.0.0.1:3000 --profile local
+   packrat config use local
+   packrat health
+   packrat whoami
+   ```
+
+3. **Publish a versioned artifact bundle transactionally with CI provenance**:
+
+   ```bash
+   mkdir -p ./out && printf 'hello packrat\n' > ./out/app-linux-amd64
+
+   packrat buildinfo generate ./out/app-linux-amd64 \
+     --repo https://github.com/example-org/edge-agent \
+     --commit 5d2a9f18c3b4e5f60718293a4b5c6d7e8f90a1b2 \
+     --out buildinfo.json
+
+   TX_ID=$(packrat transaction start \
+     --github-repo https://github.com/example-org/edge-agent \
+     --github-commit 5d2a9f18c3b4e5f60718293a4b5c6d7e8f90a1b2 \
+     --build-url https://github.com/example-org/edge-agent/actions/runs/1001 \
+     --build-label "Release Build #1001")
+
+   packrat transaction upload "$TX_ID" ./out/app-linux-amd64 \
+     --package edge-agent \
+     --version 1.0.0 \
+     --buildinfo buildinfo.json
+
+   packrat transaction commit "$TX_ID"
+   ```
+
+   *(In GitHub Actions, replace the four `--github-*` / `--build-*` flags with `--github-env`, and use `packrat provenance set --format <oci|npm|nuget|pypi|maven|artifacts> --package <name> --version <ver> --github-env` after native `docker push`, `npm publish`, or `dotnet nuget push` steps.)*
+
+4. **Consume artifacts from the CLI or native package managers**:
+
+   ```bash
+   packrat packages
+   packrat versions edge-agent
+   packrat download edge-agent 1.0.0 --out ./edge-agent-1.0.0.zip
+   ```
+
+   > **Account lockout recovery**: If all administrators lose their password, generate a fresh one-time reset link directly against the live database with `docker compose -f docker/compose.yaml exec packrat node dist/main.js auth reset-link admin`.
+
+## Configuration
+
+### Server configuration
+
+PackRat reads all server settings from environment variables (or a local `.env` file when started via `node dist/main.js`):
+
+```dotenv
+# Network & reverse proxy
+PORT=3000
+HOST=0.0.0.0
+PACKRAT_TRUST_PROXY=1
+
+# Storage (SQLite under PACKRAT_DATA_ROOT/packrat.db when DATABASE_URL is unset)
+PACKRAT_DATA_ROOT=/data
+# DATABASE_URL=postgres://packrat:secret@db.example.com:5432/packrat
+```
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `PORT` | No | TCP port the HTTP server listens on (`1`–`65535`; defaults to `3000`). |
+| `HOST` | No | Bind address (`0.0.0.0` in Docker; defaults to all interfaces when unset). |
+| `PACKRAT_DATA_ROOT` | No | Directory storing `blobs/`, `oci/`, and (when `DATABASE_URL` is unset) `packrat.db`. Defaults to `/data` in Docker or `packrat-server/` locally. |
+| `DATABASE_URL` | No | `postgres://` or `postgresql://` URL. When unset, PackRat uses SQLite at `<PACKRAT_DATA_ROOT>/packrat.db` in `WAL` mode. |
+| `PACKRAT_TRUST_PROXY` | No | Express `trust proxy` setting for `X-Forwarded-Proto`, `X-Forwarded-Host`, and client IP resolution (`false` by default; set `1` behind one reverse proxy hop, `true`, or subnet CIDRs). Required behind HTTPS proxies so OIDC redirect URIs and upload URLs resolve as `https://`. |
+| `PACKRAT_ALLOW_INSECURE_HTTP` | No | Set `true` (`1`) **only** for plain-HTTP local testing so `packrat_session` omits the `Secure` cookie attribute (`false` by default). |
+| `STATIC_CACHE` | No | Browser caching for `/public` CSS/JS assets (`true` by default; set `false` during UI development). |
+| `NODE_ENV` | No | Runtime mode (`production` in Docker). When `test`, disables the hourly abandoned-transaction and unreferenced-blob cleanup timer. |
+| `PACKRAT_UID` / `PACKRAT_GID` | No | Host `UID:GID` used by `docker/compose.yaml` (`10002:10002` by default; mapped cleanly via `libnss_wrapper`). |
+| `PACKRAT_HOST_PORT` | No | Host loopback port bound to container port `3000` in `docker/compose.yaml` (`3000` by default). |
+| `PACKRAT_DATA_DIRECTORY` | No | Host directory mounted at `/data` in `docker/compose.yaml` (`./data` relative to `docker/` by default). |
+| `PACKRAT_IMAGE` | No | Container image used by `docker/compose.yaml` (`packrat:local` by default, or `ghcr.io/quantgebra/packrat:latest`). |
+
+### Client configuration
+
+The `packrat` CLI stores named server profiles in `~/.packrat/config.yaml` (directory mode `0700`, file mode `0600`). Saved keys are bound to their profile's `serverUrl` and are never forwarded when `--server` points at a different origin:
+
+```yaml
+defaultProfile: production
+profiles:
+  local:
+    serverUrl: http://127.0.0.1:3000
+  production:
+    serverUrl: https://packrat.example.com
+    apiKey: pr_...
+```
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `PACKRAT_API_KEY` | Yes *(in CI)* | `pr_...` API key used for HTTP authentication. Takes precedence over any key saved in `config.yaml` and allows `--server` overrides safely. |
+| `PACKRAT_PROFILE` | No | Default profile name selected when `--profile <name>` is not passed on the command line (falls back to `default`). |
+| `PACKRAT_CONFIG_DIR` | No | Directory containing `config.yaml` (defaults to `~/.packrat`). Useful for isolated CI jobs or test runners. |
+
+## Repository Structure
+
+```text
+packrat/
+├── docker/
+│   ├── Dockerfile              # Multi-stage Node 24 Bookworm build & unprivileged tini/libnss_wrapper runtime
+│   ├── compose.yaml            # Hardened Docker Compose deployment (read-only rootfs, cap_drop ALL, /data volume)
+│   └── entrypoint.sh           # Arbitrary UID:GID nss_wrapper pass-through (never runs as root)
+├── docs/
+│   └── images/                 # Product UI screenshots referenced by README.md
+├── packrat-server/             # @quantgebra/packrat-server — Express 5 server, UI, protocols, RBAC, and /mcp
+│   ├── docs/                   # Sign-in, Maven transactional deploy, npm, PyPI, and OCI protocol guides
+│   ├── src/
+│   │   ├── core/               # Auth/RBAC, audit log, catalog, blob store, download stats, and transactions
+│   │   ├── modules/            # Format modules: maven, npm, nuget, pypi, oci, and artifacts
+│   │   ├── server/             # PackRatServer composition root and write-once ProvenanceService
+│   │   └── http/               # Express routers, Mustache page controllers, /api/provenance, Skills, and /mcp
+│   ├── ui/                     # Mustache templates (views/) and static workbench styles/scripts (public/)
+│   └── tests/                  # Vitest behavior & protocol integration suites (SQLite & PostgreSQL)
+├── packrat-cli/                # @quantgebra/packrat-cli — `packrat` command-line client
+│   ├── src/                    # Multi-profile config, transaction commands, provenance set, buildinfo, Maven, PyPI
+│   └── tests/                  # CLI subprocess and live-server integration tests
+├── packrat-skills/             # @quantgebra/packrat-skills — bundled LLM agent skills & local installer
+│   ├── skills/                 # packrat-packages and packrat-server SKILL.md + progressive references
+│   └── tests/                  # Skill discovery and symlink installer tests
+└── scripts/
+    └── ci-publish-npm.mjs      # Monorepo version stamper and npm Trusted Publishing release script
+```
+
+### Main packages
+
+| Directory | Published npm Package | CLI Binary | Purpose |
+| :--- | :--- | :--- | :--- |
+| [`packrat-server/`](./packrat-server/README.md) | `@quantgebra/packrat-server` | `packrat-server` | Multi-format artifact repository server, Mustache Web UI, `/mcp` endpoint, and `packrat-server auth` recovery CLI. |
+| [`packrat-cli/`](./packrat-cli/README.md) | `@quantgebra/packrat-cli` | `packrat` | Multi-profile CLI for API key verification (`whoami`), upload transactions, `provenance set`, `buildinfo`, Maven settings, PyPI uploads/withdrawals, and generic artifact downloads. |
+| [`packrat-skills/`](./packrat-skills/README.md) | `@quantgebra/packrat-skills` | `packrat-skills` | Official LLM agent skills (`packrat-packages` and `packrat-server`) served by PackRat and installable locally. |
+
+## Technology Stack
+
+- **Runtime & Language**: Node.js (`>=22.13.0` for the server, `>=20` for the CLI and skills installer) and TypeScript 5.4 (`strict` mode) with architectural layering enforced by `dependency-cruiser`.
+- **HTTP & Web UI**: Express 5, server-rendered Mustache templates, `marked` (sanitized Markdown README rendering), and `multer` (bounded multipart streaming).
+- **Persistence**: MikroORM 7 supporting built-in Node SQLite (`WAL` mode, zero native C++ addon compilation) and PostgreSQL 16+, with on-disk content-addressed SHA-256 blob storage.
+- **Authentication & RBAC**: `@quantgebra/barnowl-auth`, `@quantgebra/barnowl-rbac`, and `@quantgebra/barnowl-http` providing local password invites/sessions, OIDC Authorization Code + PKCE, `pr_...` SHA-256 hashed API keys, and hierarchical path-grant authorization.
+- **Archive, Parsing & Validation**: Zod 4 schema validation at every HTTP/CLI boundary, `tar`, `adm-zip`, `xml2js` (Maven POM and NuGet Nuspec parsing), and `@renovatebot/pep440` (Python PEP 440 version ordering).
+- **CLI & Container Runtime**: Commander, Axios, `esbuild` single-file CLI bundle, Debian `node:24-bookworm-slim`, `tini`, and `libnss_wrapper`.
+
+## Local Development
+
+Install workspace dependencies from the repository root with Node.js 22.13+ and `pnpm`:
+
+```bash
+pnpm install
+
+# Run TypeScript checks (server, browser scripts, tests, CLI, skills) + dependency-cruiser layering rules:
+pnpm run check
+
+# Build all three workspace packages (skills -> CLI -> server):
+pnpm run build
+
+# Run all unit and HTTP integration tests against in-memory SQLite:
+pnpm test
+
+# Run CLI-to-live-server integration tests:
+pnpm --filter @quantgebra/packrat-cli run test:server
+
+# Run the server test suite against PostgreSQL 16+:
+TEST_DATABASE_URL="postgres://packrat:packrat_test_password@127.0.0.1:5432/packrat_test" \
+  pnpm --filter @quantgebra/packrat-server test
+```
+
+To run the server locally with hot reload against `packrat-server/.env.dev`:
+
+```bash
+pnpm --filter @quantgebra/packrat-server dev
+```
+
+## Building Docker Images
+
+Build the production container image from the repository root:
+
+```bash
+docker build -f docker/Dockerfile \
+  --build-arg BUILD_VERSION=0.1.0-local \
+  --build-arg BUILD_COMMIT="$(git rev-parse --short HEAD)" \
+  --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  -t packrat:local .
+
+docker images packrat:local
+```
+
+Run the container unprivileged as your current host `UID:GID` with a persistent `/data` bind mount:
+
+```bash
+mkdir -p /tmp/packrat-data
+
+docker run --rm -d \
+  --name packrat-local \
+  --user "$(id -u):$(id -g)" \
+  --read-only \
+  --tmpfs /tmp \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:3000:3000 \
+  -e PACKRAT_ALLOW_INSECURE_HTTP=true \
+  -v /tmp/packrat-data:/data \
+  packrat:local
+
+# Verify liveness and stamped build metadata:
+curl -fsSL http://127.0.0.1:3000/health
+```
+
+For persistent deployments, use [`docker/compose.yaml`](./docker/compose.yaml) (`docker compose -f docker/compose.yaml up -d`), or pull the prebuilt image by setting `PACKRAT_IMAGE=ghcr.io/quantgebra/packrat:latest`.
+
+## Versioning
+
+PackRat follows Semantic Versioning (`MAJOR.MINOR.PATCH`) synchronized across all three workspace packages (`@quantgebra/packrat-server`, `@quantgebra/packrat-cli`, and `@quantgebra/packrat-skills`):
+
+- **Tagged releases (`vX.Y.Z`)**: Pushing a `v*` Git tag publishes `X.Y.Z` under the `latest` dist-tag on npm and tags the container image as `X.Y.Z`, `X.Y`, and `latest`.
+- **Mainline builds (`main`)**: Every push to `main` after full SQLite and PostgreSQL verification publishes monotonic prerelease npm packages (`X.Y.Z-dev.<commitCount>.g<shortSha>`) under the `dev` dist-tag and builds container images stamped `X.Y.Z-<commitCount>-<shortSha>`.
+- **Wire contracts**: Transaction reports (`packrat.v1.transaction`), generic artifact declarations (`packrat.v1.buildinfo`), Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and `/mcp` JSON-RPC schemas carry explicit schema/version identifiers validated at client and server boundaries.
+
+## Project Status
+
+PackRat is currently in **active pre-1.0 development (`0.1.0`)** and runs in daily CI/CD production across Maven, npm, NuGet, PyPI, OCI container, and generic artifact workloads.
+
+- **Database schema upgrades**: While in `0.x`, PackRat applies additive schema updates automatically on startup (`Database.open` / MikroORM safe schema sync).
+- **Before upgrading**: Always back up your `/data` directory (including `packrat.db` when using SQLite, plus `blobs/` and `oci/`) or snapshot your PostgreSQL database (`pg_dump`) and review release commit notes before rolling forward.
+
+## Roadmap
+
+* [x] Native Maven release repositories with transactional staging and server-verified checksums
+* [x] Native npm, NuGet v3, PyPI (PEP 503 + PEP 592 withdrawal), and Generic Artifact registries
+* [x] OCI Distribution Spec v1.1 container & artifact registry with consolidated tag UI and safe soft-deletion
+* [x] Local accounts, OIDC Authorization Code + PKCE SSO, path-scoped RBAC, service accounts, and read-only API key ceilings
+* [x] Public Agent Skills Discovery (`/.well-known/agent-skills`) and stateless read-only Streamable HTTP `/mcp` server
+* [x] End-to-end GitHub & CI build provenance links across all six UIs, `/mcp`, transactions, and `packrat provenance set`
+* [ ] Configurable retention policies and scheduled garbage collection for untagged OCI manifests and unreferenced CAS blobs
+* [ ] Webhook and outbound event notifications on committed releases and OCI tag updates
+* [ ] Package cryptographic signature and SLSA attestation verification views
+* [ ] Stabilized `1.0.0` schema baseline with versioned forward-only SQL migrations
+
+## Contributing
+
+PackRat follows an **open-source, not open-contribution** model:
+
+- The full source code is freely available under the [Apache License 2.0](./LICENSE), while architecture and code changes are authored and maintained in-house—no external pull requests and no CLA paperwork.
+- Community feedback is warmly encouraged through [**GitHub Issues**](https://github.com/quantgebra/packrat/issues):
+  - **Bug reports**: Include the PackRat version (`/health`), database backend (SQLite or PostgreSQL), package client/OS version, and minimal reproduction steps.
+  - **Protocol edge cases & operational feedback**: Share native client compatibility quirks (`mvn`, Gradle, `npm`, `pnpm`, `dotnet`, `pip`, `uv`, `docker`, `oras`, `helm`) or reverse-proxy notes.
+  - **Feature requests**: Describe the publishing or consumption workflow and the concrete problem you want solved.
+- Please note that external pull requests are closed without review so community members do not spend time preparing unsolicited patches.
+
+## Licensing
+
+PackRat is licensed under the **Apache License, Version 2.0**. You may use, self-host, modify, and redistribute it under the terms of the license. See [`LICENSE`](./LICENSE) for the full license text and [`NOTICE`](./NOTICE) for third-party attribution notices.
+
+## Security
+
+Please **do not** report security vulnerabilities in public GitHub issues. Report suspected vulnerabilities privately via GitHub's Private Vulnerability Reporting as documented in [`SECURITY.md`](./SECURITY.md).
+
+**Production hardening checklist**:
+
+- **Terminate TLS in front of PackRat**: Serve all browser and package traffic over HTTPS, set `PACKRAT_TRUST_PROXY=1` (matching your proxy hop count or CIDR), and leave `PACKRAT_ALLOW_INSECURE_HTTP` unset (`false`) so session cookies enforce `Secure`, `HttpOnly`, and `SameSite=Lax`.
+- **Run unprivileged with a read-only root filesystem**: Keep Docker's non-root `UID:GID` (`10002:10002` or custom host `PACKRAT_UID:PACKRAT_GID`), `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true` as configured in [`docker/compose.yaml`](./docker/compose.yaml).
+- **Enforce least-privilege API keys**: Issue dedicated `service:<username>` accounts scoped to individual repository or path-prefix roles (`publish:oci:main`, `/oci/main/<team>`) for CI pipelines, and enable the **Read-only** ceiling on personal workstation and `/mcp` keys.
+- **Keep secrets out of URLs and Git**: Supply credentials via `PACKRAT_API_KEY`, `~/.packrat/config.yaml` (`0600`), or `~/.config/packrat/credentials.env` (`0600`), and store `DATABASE_URL` and OIDC client secrets in your deployment secret manager.
+- **Back up `/data` and PostgreSQL together**: Catalog rows reference SHA-256 digests under `<PACKRAT_DATA_ROOT>/blobs` and `<PACKRAT_DATA_ROOT>/oci`; back up the database and `/data` volume together for consistent point-in-time recovery.
+
+## Links
+
+- **Documentation**:
+  - [PackRat Server package (`@quantgebra/packrat-server`)](./packrat-server/README.md)
+  - [PackRat CLI reference (`@quantgebra/packrat-cli`)](./packrat-cli/README.md)
+  - [PackRat Agent Skills (`@quantgebra/packrat-skills`)](./packrat-skills/README.md)
+  - [Sign-in, OIDC & `auth` recovery CLI guide](./packrat-server/docs/sign-in.md)
+  - [Maven transactional upload guide](./packrat-server/docs/packrat-maven-upload-guide.md)
+  - [npm registry guide](./packrat-server/docs/npm/README.md)
+  - [OCI registry guide](./packrat-server/docs/oci/README.md)
+- **Distributions**:
+  - Container image: `ghcr.io/quantgebra/packrat`
+  - npm packages: `@quantgebra/packrat-server`, `@quantgebra/packrat-cli`, `@quantgebra/packrat-skills`
+- **Issue Tracker & Security**:
+  - [GitHub Issues](https://github.com/quantgebra/packrat/issues)
+  - [Security Policy (`SECURITY.md`)](./SECURITY.md)
+
+---
+
+Copyright 2026 Quantelligent. Licensed under the [Apache License 2.0](./LICENSE).
