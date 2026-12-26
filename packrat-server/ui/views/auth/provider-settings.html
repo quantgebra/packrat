@@ -12,7 +12,7 @@
     </div>
 </div>
 
-{{#error}}<p class="package-error">{{.}}</p>{{/error}}
+{{#error}}<p class="error">{{.}}</p>{{/error}}
 {{#notice}}<p class="inline-note">{{.}}</p>{{/notice}}
 
 <div class="coverage-strip">
@@ -86,46 +86,43 @@
     {{/hasProviders}}
 </section>
 
-<section class="admin-section">
-    <div class="section-head">
-        <h2>Active permission rules</h2>
+<div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Active permission rules</h2>
+            <p>Rules grant permissions (<code>publish</code>, <code>admin</code>) to custom PackRat roles. Auto-maintained <code>publish:*</code> roles live on <a href="/admin/roles">Roles</a>.</p>
+        </div>
         <div class="page-actions">
             <a class="button small" href="/admin/roles">Manage roles &amp; group mappings</a>
             <a class="button small primary" href="/admin/roles/rules/new">Add permission rule</a>
         </div>
     </div>
-    <p class="muted">
-        Rules grant permissions (<code>publish</code>, <code>admin</code>) to custom PackRat roles. Server-made
-        <code>publish:*</code> roles and OIDC group mappings are managed on the <a href="/admin/roles">Roles</a> page.
-    </p>
-    <div class="table-wrap">
-        <table>
-            <thead>
-                <tr>
-                    <th>Role</th>
-                    <th>Grants</th>
-                    <th class="cell-right">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td><code>administrators</code></td>
-                    <td><div>admin, publish on all repositories (/)</div><div class="muted">built in, and cannot be changed</div></td>
-                    <td></td>
-                </tr>
-                {{#rules}}
-                <tr>
-                    <td><code>{{roleName}}</code></td>
-                    <td>{{#grants}}<div>{{.}}</div>{{/grants}}</td>
-                    <td class="cell-right">
-                        <form method="post" action="/admin/roles/rules/{{index}}/delete" class="inline">
-                            <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                            <button class="small danger" data-confirm="Confirm remove">Remove</button>
-                        </form>
-                    </td>
-                </tr>
-                {{/rules}}
-            </tbody>
-        </table>
-    </div>
-</section>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Role</th>
+                <th>Grants</th>
+                <th class="cell-right">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><code>administrators</code></td>
+                <td><div>admin, publish on all repositories (/)</div><div class="muted">built in, and cannot be changed</div></td>
+                <td></td>
+            </tr>
+            {{#rules}}
+            <tr>
+                <td><code>{{roleName}}</code></td>
+                <td>{{#grants}}<div>{{.}}</div>{{/grants}}</td>
+                <td class="cell-right">
+                    <form method="post" action="/admin/roles/rules/{{index}}/delete" class="inline">
+                        <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                        <button class="small danger" data-confirm="Confirm remove">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {{/rules}}
+        </tbody>
+    </table>
+</div>

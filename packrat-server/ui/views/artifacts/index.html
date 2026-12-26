@@ -1,6 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>Artifact packages</h1>
+        <h1>
+            <span>Artifact packages</span>
+            <span class="badge cyan">/artifacts/main</span>
+        </h1>
         <p class="subtitle">Generic versioned build bundles with attached source provenance metadata.</p>
     </div>
 </div>
@@ -21,7 +24,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">Download Package ZIP</div>
+                    <div class="install-box-caption"><span>Download Package ZIP</span></div>
                     <pre id="artifacts-index-setup">{{curlSetupSnippet}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="artifacts-index-setup">Copy</button>
@@ -30,24 +33,23 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/artifacts-ui">
-        <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter artifact package name..." aria-label="Find a package">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="/artifacts-ui">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
-        <div class="segmented" aria-label="Sort packages">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/artifacts-ui">
+            <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter artifact package name..." aria-label="Find a package">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="/artifacts-ui">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
+            <div class="segmented" aria-label="Sort packages">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#packages.length}}
-<div class="table-surface">
+    {{#packages.length}}
     <table class="data-table">
         <thead>
             <tr>
@@ -74,8 +76,10 @@
             {{/packages}}
         </tbody>
     </table>
+    {{/packages.length}}
+    {{^packages.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No packages found. Publish files through a generic transaction to create a package.</p>
+    </div>
+    {{/packages.length}}
 </div>
-{{/packages.length}}
-{{^packages.length}}
-<p class="package-empty">No packages found. Publish files through a generic transaction to create a package.</p>
-{{/packages.length}}

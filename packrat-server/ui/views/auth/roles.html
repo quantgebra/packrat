@@ -1,9 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>Roles</h1>
+        <h1>Roles, Path Grants &amp; OIDC Group Mappings</h1>
         <p class="subtitle">
-            Unified RBAC roles, permission rules, and OIDC identity provider group mappings. Permissions belong to roles
-            so local users, SSO users, service accounts, and API keys share one authorization model.
+            Unified RBAC roles, repository sub-path publish grants, and OIDC identity provider group mappings shared
+            across local users, SSO users, service accounts, and <code>pr_&hellip;</code> API keys.
         </p>
     </div>
     <div class="page-actions">
@@ -12,7 +12,7 @@
     </div>
 </div>
 
-{{#error}}<p class="package-error">{{.}}</p>{{/error}}
+{{#error}}<p class="error">{{.}}</p>{{/error}}
 {{#notice}}<p class="inline-note">{{.}}</p>{{/notice}}
 
 {{#hasUnmappedGroups}}
@@ -28,175 +28,169 @@
 </div>
 {{/hasUnmappedGroups}}
 
-<section class="admin-section">
-    <div class="section-head">
-        <h2>Custom &amp; built-in roles</h2>
+{{#hasRoles}}
+<div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Custom &amp; built-in roles</h2>
+            <p>Attach fine-grained repository sub-path publish grants and map OIDC identity-provider groups.</p>
+        </div>
     </div>
-
-    {{#hasRoles}}
-    <div class="filter-bar" data-filter-table="custom-roles-table">
-        <label class="filter-grow">Search roles
-            <input type="search" data-filter-query placeholder="Role name, description, grant, or mapped group...">
-        </label>
+    <div class="table-toolbar" data-filter-table="custom-roles-table">
+        <div class="table-toolbar-search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+            <input type="search" data-filter-query placeholder="Search role name, description, grant, or mapped group..." aria-label="Search roles">
+        </div>
     </div>
-
-    <div class="table-wrap">
-        <table id="custom-roles-table">
-            <thead>
-                <tr>
-                    <th>Role</th>
-                    <th>Description</th>
-                    <th>Permissions granted</th>
-                    <th>Mapped OIDC groups</th>
-                    <th>Direct users</th>
-                    <th class="cell-right">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                {{#roles}}
-                <tr>
-                    <td><code>{{name}}</code></td>
-                    <td>
-                        <form method="post" action="/admin/roles/description" class="inline">
-                            <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                            <input type="hidden" name="name" value="{{name}}">
-                            <input name="description" value="{{description}}" size="24" placeholder="what the role is for" class="inline-desc-input">
-                            <button class="small">Save</button>
-                        </form>
-                    </td>
-                    <td>
-                        {{#isAdministrators}}
-                            <span class="badge running">admin</span> <span class="muted">server administration (built in; assign publish:* separately to publish)</span>
-                        {{/isAdministrators}}
-                        {{^isAdministrators}}
-                            {{#grantRules}}
-                            <div class="rule-chip-line">
-                                <span>{{summary}}</span>
-                                <form method="post" action="/admin/roles/rules/{{index}}/delete" class="inline">
-                                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                                    <button class="small danger" data-confirm="Confirm remove">&times;</button>
-                                </form>
-                            </div>
-                            {{/grantRules}}
-                            {{^hasGrantRules}}
-                            <span class="muted">no rules</span>
-                            {{/hasGrantRules}}
-                        {{/isAdministrators}}
-                    </td>
-                    <td>
-                        {{#mappedFrom}}
+    <table id="custom-roles-table" class="data-table">
+        <thead>
+            <tr>
+                <th>Role</th>
+                <th>Description</th>
+                <th>Permissions granted</th>
+                <th>Mapped OIDC groups</th>
+                <th>Direct users</th>
+                <th class="cell-right">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {{#roles}}
+            <tr>
+                <td class="nowrap-cell"><code>{{name}}</code></td>
+                <td>
+                    <form method="post" action="/admin/roles/description" class="inline">
+                        <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                        <input type="hidden" name="name" value="{{name}}">
+                        <input name="description" value="{{description}}" size="24" placeholder="what the role is for" class="inline-desc-input">
+                        <button class="small">Save</button>
+                    </form>
+                </td>
+                <td>
+                    {{#isAdministrators}}
+                        <span class="badge running">admin /*</span> <span class="muted">server administration (built in; assign publish:* separately to publish)</span>
+                    {{/isAdministrators}}
+                    {{^isAdministrators}}
+                        {{#grantRules}}
                         <div class="rule-chip-line">
-                            <form method="post" action="/admin/roles/unmap" class="inline">
+                            <span class="rule-grant-pill">{{summary}}</span>
+                            <form method="post" action="/admin/roles/rules/{{index}}/delete" class="inline">
                                 <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                                <input type="hidden" name="providerName" value="{{providerName}}">
-                                <input type="hidden" name="providerGroup" value="{{providerGroup}}">
-                                <input type="hidden" name="roleName" value="{{roleName}}">
-                                <span class="muted">{{providerName}}:</span> <code>{{providerGroup}}</code> <button class="small">Unmap</button>
+                                <button class="small danger" data-confirm="Confirm remove">&times;</button>
                             </form>
                         </div>
-                        {{/mappedFrom}}
-                        {{^hasMappings}}<span class="muted">&mdash;</span>{{/hasMappings}}
-                    </td>
-                    <td>{{memberCount}} user(s), {{ruleCount}} rule(s)</td>
-                    <td class="cell-right">
-                        {{^isAdministrators}}
-                        <a class="button small" href="/admin/roles/rules/new?role={{name}}">+ Rule</a>
-                        {{/isAdministrators}}
-                        {{#isRemovable}}
-                        <form method="post" action="/admin/roles/remove" class="inline">
+                        {{/grantRules}}
+                        {{^hasGrantRules}}
+                        <span class="muted">no rules</span>
+                        {{/hasGrantRules}}
+                    {{/isAdministrators}}
+                </td>
+                <td>
+                    {{#mappedFrom}}
+                    <div class="rule-chip-line">
+                        <form method="post" action="/admin/roles/unmap" class="inline">
                             <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                            <input type="hidden" name="name" value="{{name}}">
-                            <button class="small danger" data-confirm="Confirm remove">Remove</button>
+                            <input type="hidden" name="providerName" value="{{providerName}}">
+                            <input type="hidden" name="providerGroup" value="{{providerGroup}}">
+                            <input type="hidden" name="roleName" value="{{roleName}}">
+                            <span class="badge purple">{{providerName}}: {{providerGroup}}</span> <button class="small">Unmap</button>
                         </form>
-                        {{/isRemovable}}
-                    </td>
-                </tr>
-                {{/roles}}
-            </tbody>
-        </table>
-    </div>
-    {{/hasRoles}}
-</section>
+                    </div>
+                    {{/mappedFrom}}
+                    {{^hasMappings}}<span class="muted">&mdash;</span>{{/hasMappings}}
+                </td>
+                <td class="mono-small nowrap-cell">{{memberCount}} user(s), {{ruleCount}} rule(s)</td>
+                <td class="cell-right">
+                    {{^isAdministrators}}
+                    <a class="button small" href="/admin/roles/rules/new?role={{name}}">+ Rule</a>
+                    {{/isAdministrators}}
+                    {{#isRemovable}}
+                    <form method="post" action="/admin/roles/remove" class="inline">
+                        <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                        <input type="hidden" name="name" value="{{name}}">
+                        <button class="small danger" data-confirm="Confirm remove">Remove</button>
+                    </form>
+                    {{/isRemovable}}
+                </td>
+            </tr>
+            {{/roles}}
+        </tbody>
+    </table>
+</div>
+{{/hasRoles}}
 
 {{#hasGeneratedRoles}}
-<details class="details-panel" open>
-    <summary>
-        <strong>Roles the server made</strong>
-        <span class="muted">Auto-maintained per enabled repository ({{generatedRoleCount}})</span>
-    </summary>
-    <div class="details-panel-body">
-        <p class="muted workbench-intro">
-            PackRat creates and updates these automatically for every repository mount. Assign service accounts or map
-            OIDC provider groups directly to them without needing custom permission rules.
-        </p>
-        <div class="filter-bar" data-filter-table="generated-roles-table">
-            <label class="filter-grow">Filter server-made roles
-                <input type="search" data-filter-query placeholder="publish:all, publish:maven:releases, publish:oci:main...">
-            </label>
-        </div>
-        <div class="table-wrap">
-            <table id="generated-roles-table">
-                <thead>
-                    <tr>
-                        <th>Role</th>
-                        <th>Built-in scope</th>
-                        <th>Mapped OIDC groups</th>
-                        <th>Direct users</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {{#generatedRoles}}
-                    <tr>
-                        <td><code>{{name}}</code></td>
-                        <td class="muted">{{description}}</td>
-                        <td>
-                            {{#mappedFrom}}
-                            <div class="rule-chip-line">
-                                <form method="post" action="/admin/roles/unmap" class="inline">
-                                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                                    <input type="hidden" name="providerName" value="{{providerName}}">
-                                    <input type="hidden" name="providerGroup" value="{{providerGroup}}">
-                                    <input type="hidden" name="roleName" value="{{roleName}}">
-                                    <span class="muted">{{providerName}}:</span> <code>{{providerGroup}}</code> <button class="small">Unmap</button>
-                                </form>
-                            </div>
-                            {{/mappedFrom}}
-                            {{^hasMappings}}<span class="muted">&mdash;</span>{{/hasMappings}}
-                        </td>
-                        <td>{{memberCount}} user(s)</td>
-                    </tr>
-                    {{/generatedRoles}}
-                </tbody>
-            </table>
+<div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Auto-maintained repository publish roles ({{generatedRoleCount}})</h2>
+            <p>Generated automatically for every enabled repository mount so CI service accounts need zero custom rules.</p>
         </div>
     </div>
-</details>
+    <div class="table-toolbar" data-filter-table="generated-roles-table">
+        <div class="table-toolbar-search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+            <input type="search" data-filter-query placeholder="Filter server-made roles (publish:all, publish:maven:releases, publish:oci:main)..." aria-label="Filter server-made roles">
+        </div>
+    </div>
+    <table id="generated-roles-table" class="data-table">
+        <thead>
+            <tr>
+                <th>Role</th>
+                <th>Built-in scope</th>
+                <th>Mapped OIDC groups</th>
+                <th>Direct users</th>
+            </tr>
+        </thead>
+        <tbody>
+            {{#generatedRoles}}
+            <tr>
+                <td class="nowrap-cell"><code>{{name}}</code></td>
+                <td class="muted">{{description}}</td>
+                <td>
+                    {{#mappedFrom}}
+                    <div class="rule-chip-line">
+                        <form method="post" action="/admin/roles/unmap" class="inline">
+                            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                            <input type="hidden" name="providerName" value="{{providerName}}">
+                            <input type="hidden" name="providerGroup" value="{{providerGroup}}">
+                            <input type="hidden" name="roleName" value="{{roleName}}">
+                            <span class="badge purple">{{providerName}}: {{providerGroup}}</span> <button class="small">Unmap</button>
+                        </form>
+                    </div>
+                    {{/mappedFrom}}
+                    {{^hasMappings}}<span class="muted">&mdash;</span>{{/hasMappings}}
+                </td>
+                <td class="mono-small nowrap-cell">{{memberCount}} user(s)</td>
+            </tr>
+            {{/generatedRoles}}
+        </tbody>
+    </table>
+</div>
 {{/hasGeneratedRoles}}
 
 <section class="admin-section" id="group-inbox">
-    <div class="section-head">
-        <h2>Seen OIDC provider groups</h2>
-    </div>
-
     {{#hasProviderGroups}}
-    <p class="muted">
-        Every group observed in OIDC logins appears here. Map any group directly in its row; a single group can be
-        mapped to multiple PackRat roles.
-    </p>
-    <div class="filter-bar" data-filter-table="seen-groups-table">
-        <label class="filter-grow">Search groups
-            <input type="search" data-filter-query placeholder="Provider, group name, or mapped role...">
-        </label>
-        <label>Status
-            <select data-filter-attr="status">
-                <option value="">all groups</option>
-                <option value="unmapped">unmapped only</option>
-                <option value="mapped">mapped</option>
-            </select>
-        </label>
-    </div>
-    <div class="table-wrap">
-        <table id="seen-groups-table">
+    <div class="table-surface">
+        <div class="table-card-header">
+            <div>
+                <h2>Seen OIDC provider groups</h2>
+                <p>Every group observed in OIDC logins appears here. Map any group directly in its row.</p>
+            </div>
+        </div>
+        <div class="table-toolbar" data-filter-table="seen-groups-table">
+            <div class="table-toolbar-search">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+                <input type="search" data-filter-query placeholder="Filter provider, group name, or mapped role..." aria-label="Search groups">
+            </div>
+            <div class="table-toolbar-controls">
+                <select data-filter-attr="status" aria-label="Filter group mapping status">
+                    <option value="">All groups</option>
+                    <option value="unmapped">Unmapped only</option>
+                    <option value="mapped">Mapped</option>
+                </select>
+            </div>
+        </div>
+        <table id="seen-groups-table" class="data-table">
             <thead>
                 <tr>
                     <th>Provider</th>
@@ -209,9 +203,9 @@
             <tbody>
                 {{#providerGroups}}
                 <tr data-status="{{statusAttr}}">
-                    <td><span class="badge info">{{providerName}}</span></td>
+                    <td><span class="badge purple">{{providerName}}</span></td>
                     <td><code>{{name}}</code></td>
-                    <td>{{#lastSeen}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastSeen}}</td>
+                    <td class="mono-small nowrap-cell">{{#lastSeen}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastSeen}}</td>
                     <td>
                         {{#isMapped}}
                             {{#mappedRoleNames}}<code>{{.}}</code> {{/mappedRoleNames}}

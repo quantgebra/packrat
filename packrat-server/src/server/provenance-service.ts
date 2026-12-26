@@ -129,6 +129,17 @@ export class ProvenanceService {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // whether two normalized TransactionSource objects carry identical provenance fields, making CI retries idempotent.
+    private static isSameSource(left: TransactionSource, right: TransactionSource): boolean {
+        const isSameRepo: boolean = left.githubRepo === right.githubRepo;
+        const isSameCommit: boolean = left.githubCommit === right.githubCommit;
+        const isSameBuildUrl: boolean = left.buildUrl === right.buildUrl;
+        const isSameBuildLabel: boolean = left.buildLabel === right.buildLabel;
+        const result: boolean = isSameRepo && isSameCommit && isSameBuildUrl && isSameBuildLabel;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // split a Maven "groupId:artifactId" or "groupId/artifactId" package identifier into two validated parts.
     private static parseMavenCoordinates(rawPackageName: string, rawVersion: string): MavenCoordinates {
         const trimmedPackage: string = rawPackageName.trim();
@@ -257,7 +268,9 @@ export class ProvenanceService {
             throw new ProvenanceError(404, "package_version_not_found");
         }
         if (lockedManifest.hasProvenance() && !actor.isAdmin) {
-            throw new ProvenanceError(409, "provenance_already_set");
+            if (!ProvenanceService.isSameSource(lockedManifest.effectiveSource(), source)) {
+                throw new ProvenanceError(409, "provenance_already_set");
+            }
         }
         lockedManifest.setProvenance(source);
         const result: ProvenanceUpdateReport = {
@@ -439,7 +452,9 @@ export class ProvenanceService {
         const isAlreadySet: boolean =
             lockedVersion.hasOwnSource() || GitHubTraceability.hasAnyField(publishedVersion.source);
         if (isAlreadySet && !actor.isAdmin) {
-            throw new ProvenanceError(409, "provenance_already_set");
+            if (!ProvenanceService.isSameSource(publishedVersion.source, source)) {
+                throw new ProvenanceError(409, "provenance_already_set");
+            }
         }
         lockedVersion.setSource(source);
         const result: ProvenanceUpdateReport = {

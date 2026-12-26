@@ -1,6 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>Maven packages</h1>
+        <h1>
+            <span>Maven packages</span>
+            <span class="badge cyan">/maven/{{repositoryName}}</span>
+        </h1>
         <p class="subtitle">Private JVM releases published via checksum-verified transactions.</p>
     </div>
     <div class="page-actions">
@@ -45,7 +48,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">pom.xml &amp; ~/.m2/settings.xml</div>
+                    <div class="install-box-caption"><span>pom.xml &amp; ~/.m2/settings.xml</span></div>
                     <pre id="maven-repo-setup">{{settingsSnippet}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="maven-repo-setup">Copy</button>
@@ -54,25 +57,24 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/maven-ui">
-        <input type="hidden" name="repository" value="{{repositoryName}}">
-        <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter groupId:artifactId or description..." aria-label="Find a package">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="{{clearUrl}}">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{packageCount}}</strong> {{packageWord}} in <code>{{repositoryName}}</code></span>
-        <div class="segmented" aria-label="Sort packages">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/maven-ui">
+            <input type="hidden" name="repository" value="{{repositoryName}}">
+            <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter groupId:artifactId or description..." aria-label="Find a package">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="{{clearUrl}}">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{packageCount}}</strong> {{packageWord}} in <code>{{repositoryName}}</code></span>
+            <div class="segmented" aria-label="Sort packages">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#packages.length}}
-<div class="table-surface">
+    {{#packages.length}}
     <table class="data-table">
         <thead>
             <tr>
@@ -102,8 +104,10 @@
             {{/packages}}
         </tbody>
     </table>
+    {{/packages.length}}
+    {{^packages.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No packages found in <code>{{repositoryName}}</code>. Start a transaction, deploy with Maven, then commit. <a href="/maven-ui/how-to-use">Read the Maven guide</a>.</p>
+    </div>
+    {{/packages.length}}
 </div>
-{{/packages.length}}
-{{^packages.length}}
-<p class="package-empty">No packages found in <code>{{repositoryName}}</code>. Start a transaction, deploy with Maven, then commit. <a href="/maven-ui/how-to-use">Read the Maven guide</a>.</p>
-{{/packages.length}}

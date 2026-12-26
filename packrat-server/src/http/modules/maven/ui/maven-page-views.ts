@@ -127,6 +127,7 @@ export type MavenPackageView = {
     createdBy: string;
     sizeChip: string | null;
     dependency: string;
+    gradleDependency: string;
     projectUrl: string | null;
     scmUrl: string | null;
     licenseText: string | null;

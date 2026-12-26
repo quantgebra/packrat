@@ -174,4 +174,11 @@ export class DownloadStats {
         const result: RepositoryVersionDownloads[] = [...byVersion.values()];
         return result;
     }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // read the grand total of recorded package-file downloads across every repository.
+    async totalDownloads(entityManager: EntityManager): Promise<number> {
+        const result: number = await DownloadCountEntity.sumAll(entityManager);
+        return result;
+    }
 }

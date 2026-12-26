@@ -1,7 +1,13 @@
 <div class="page-head">
     <div>
-        <h1>OCI repositories</h1>
+        <h1>
+            <span>OCI repositories</span>
+            <span class="badge cyan">/v2/</span>
+        </h1>
         <p class="subtitle">Container images, Helm charts, and OCI artifacts served over the Distribution v2 protocol.</p>
+    </div>
+    <div class="page-actions">
+        <a class="button" href="/account/keys">Manage API keys</a>
     </div>
 </div>
 {{#notice}}<p class="notice" role="status">{{notice}}</p>{{/notice}}
@@ -23,7 +29,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">Authenticate &amp; Push Image</div>
+                    <div class="install-box-caption"><span>Authenticate &amp; Push Image</span></div>
                     <pre id="oci-index-setup">{{pushSetupSnippet}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="oci-index-setup">Copy</button>
@@ -32,30 +38,29 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/oci-ui">
-        <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter OCI repository name..." aria-label="Find a repository">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="/oci-ui">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{repositoryCount}}</strong> {{repositoryWord}}</span>
-        <div class="segmented" aria-label="Sort repositories">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/oci-ui">
+            <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter OCI repository name..." aria-label="Find a repository">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="/oci-ui">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{repositoryCount}}</strong> {{repositoryWord}}</span>
+            <div class="segmented" aria-label="Sort repositories">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#repositories.length}}
-<div class="table-surface">
+    {{#repositories.length}}
     <table class="data-table">
         <thead>
             <tr>
-                <th>Repository &amp; Description</th>
-                <th>Latest Version</th>
-                <th>Tags &amp; Manifests</th>
+                <th>Repository, Description &amp; Provenance</th>
+                <th>Consolidated Tags</th>
+                <th>Inventory</th>
                 <th>Updated</th>
                 <th class="cell-right">Pulls</th>
                 <th class="cell-right">Quick Pull</th>
@@ -67,6 +72,11 @@
                 <td>
                     <a class="pkg-link" href="{{url}}">{{repositoryName}}</a>
                     {{#description}}<div class="pkg-summary-line">{{description}}</div>{{/description}}
+                    {{#provenance.hasProvenance}}
+                    <div class="pkg-summary-line">
+                        {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}{{#provenance.commitUrl}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{#provenance.buildUrl}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}{{^provenance.repoUrl}}{{#provenance.commitSha}}<span>&middot;</span>{{/provenance.commitSha}}{{/provenance.repoUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
+                    </div>
+                    {{/provenance.hasProvenance}}
                 </td>
                 <td>
                     {{#latestTagPills.length}}
@@ -89,8 +99,10 @@
             {{/repositories}}
         </tbody>
     </table>
+    {{/repositories.length}}
+    {{^repositories.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No OCI repositories found. Push an image with Docker, ORAS, or Helm to get started.</p>
+    </div>
+    {{/repositories.length}}
 </div>
-{{/repositories.length}}
-{{^repositories.length}}
-<p class="package-empty">No OCI repositories found. Push an image with Docker, ORAS, or Helm to get started.</p>
-{{/repositories.length}}

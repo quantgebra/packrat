@@ -63,10 +63,16 @@ export class OciManifest {
         if (mediaType === "") {
             throw new OciError(400, "MANIFEST_INVALID", "The manifest needs a Content-Type or mediaType.");
         }
-        const blobDescriptors: OciDescriptor[] = [
-            ...(parsed.data.config === undefined ? [] : [OciManifest.descriptor(parsed.data.config)]),
-            ...(parsed.data.layers ?? []).map((descriptor) => OciManifest.descriptor(descriptor)),
-        ];
+        let configDescriptor: OciDescriptor | null = null;
+        if (parsed.data.config !== undefined) {
+            configDescriptor = OciManifest.descriptor(parsed.data.config);
+        }
+        const layerDescriptors: OciDescriptor[] = (parsed.data.layers ?? []).map(
+            (descriptor) => OciManifest.descriptor(descriptor),
+        );
+        const blobDescriptors: OciDescriptor[] = configDescriptor === null
+            ? layerDescriptors
+            : [configDescriptor, ...layerDescriptors];
         const manifestDescriptors: OciDescriptor[] = (parsed.data.manifests ?? []).map(
             (descriptor) => OciManifest.descriptor(descriptor),
         );
@@ -79,6 +85,7 @@ export class OciManifest {
             bytes,
             mediaType,
             artifactType,
+            configDescriptor,
             blobDescriptors,
             manifestDescriptors,
             subjectDescriptor,
@@ -116,6 +123,8 @@ export class OciManifest {
     readonly mediaType: string;
     // explicit artifact type, or the config media type used as its fallback.
     readonly artifactType: string | null;
+    // optional image or artifact configuration blob descriptor.
+    readonly configDescriptor: OciDescriptor | null;
     // config and layer blobs that must exist in the repository.
     readonly blobDescriptors: OciDescriptor[];
     // child manifests that must exist in the repository.
@@ -130,6 +139,7 @@ export class OciManifest {
         bytes: Buffer,
         mediaType: string,
         artifactType: string | null,
+        configDescriptor: OciDescriptor | null,
         blobDescriptors: OciDescriptor[],
         manifestDescriptors: OciDescriptor[],
         subjectDescriptor: OciDescriptor | null,
@@ -139,6 +149,7 @@ export class OciManifest {
         this.digest = OciDigest.fromBytes(bytes);
         this.mediaType = mediaType;
         this.artifactType = artifactType;
+        this.configDescriptor = configDescriptor;
         this.blobDescriptors = blobDescriptors;
         this.manifestDescriptors = manifestDescriptors;
         this.subjectDescriptor = subjectDescriptor;

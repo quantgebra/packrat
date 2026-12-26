@@ -108,6 +108,12 @@ export class MavenHttpModule implements HttpModule {
                     publishedAt,
                     publishedBy: entry.createdBy || null,
                     commitSha: entry.githubCommit,
+                    source: {
+                        ...(entry.githubCommit ? {githubCommit: entry.githubCommit} : {}),
+                        ...(entry.githubRepo ? {githubRepo: entry.githubRepo} : {}),
+                        ...(entry.buildUrl ? {buildUrl: entry.buildUrl} : {}),
+                        ...(entry.buildLabel ? {buildLabel: entry.buildLabel} : {}),
+                    },
                 });
             }
         }

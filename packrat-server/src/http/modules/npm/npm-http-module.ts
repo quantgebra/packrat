@@ -93,6 +93,7 @@ export class NpmHttpModule implements HttpModule {
                     publishedAt: latestRelease.published.publishedAt,
                     publishedBy: latestRelease.published.publishedBy || null,
                     commitSha: latestRelease.published.source.githubCommit ?? null,
+                    source: latestRelease.published.source,
                 });
             }
         }

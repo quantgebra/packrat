@@ -1,9 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>Users</h1>
+        <h1>Users &amp; Service Accounts</h1>
         <p class="subtitle">
-            OIDC single sign-on accounts, local break-glass accounts, and non-interactive service accounts, showing both
-            OIDC-derived and directly assigned roles.
+            OIDC single sign-on accounts, local break-glass accounts, and non-interactive CI service accounts, showing
+            both OIDC-derived and directly assigned roles.
         </p>
     </div>
     <div class="page-actions">
@@ -12,7 +12,7 @@
     </div>
 </div>
 
-{{#error}}<p class="package-error">{{.}}</p>{{/error}}
+{{#error}}<p class="error">{{.}}</p>{{/error}}
 {{#notice}}<p class="inline-note">{{.}}</p>{{/notice}}
 
 {{#link}}
@@ -31,29 +31,27 @@
 </div>
 {{/link}}
 
-<div class="filter-bar" data-filter-table="users-table">
-    <label class="filter-grow">Search
-        <input type="search" data-filter-query placeholder="Name, username, provider, or role...">
-    </label>
-    <label>Account type
-        <select data-filter-attr="kind">
-            <option value="">all accounts</option>
-            <option value="oidc">OIDC SSO</option>
-            <option value="local">local accounts</option>
-            <option value="service">service accounts</option>
-        </select>
-    </label>
-    <label>Status
-        <select data-filter-attr="status">
-            <option value="">any</option>
-            <option value="active">active</option>
-            <option value="disabled">disabled</option>
-        </select>
-    </label>
-</div>
-
-<div class="table-wrap">
-    <table id="users-table">
+<div class="table-surface">
+    <div class="table-toolbar" data-filter-table="users-table">
+        <div class="table-toolbar-search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+            <input type="search" data-filter-query placeholder="Filter name, username, provider, or role..." aria-label="Search accounts">
+        </div>
+        <div class="table-toolbar-controls">
+            <select data-filter-attr="kind" aria-label="Account type">
+                <option value="">All account types</option>
+                <option value="oidc">OIDC SSO</option>
+                <option value="local">Local accounts</option>
+                <option value="service">Service accounts</option>
+            </select>
+            <select data-filter-attr="status" aria-label="Account status">
+                <option value="">Any status</option>
+                <option value="active">Active</option>
+                <option value="disabled">Disabled</option>
+            </select>
+        </div>
+    </div>
+    <table id="users-table" class="data-table">
         <thead>
             <tr>
                 <th>User</th>
@@ -68,7 +66,7 @@
             {{#users}}
             <tr data-kind="{{kindAttr}}" data-status="{{statusAttr}}">
                 <td>
-                    <a class="row-title" href="/admin/users/{{id}}/roles">{{displayName}} <span class="muted">{{username}}</span></a>
+                    <a class="row-title" href="/admin/users/{{id}}/roles">{{displayName}} <span class="muted mono-small">{{username}}</span></a>
                     {{#isDisabled}}<span class="badge failure">disabled</span>{{/isDisabled}}
                     {{#isServiceAccount}}<span class="badge tag">service account</span>{{/isServiceAccount}}
                     {{^isServiceAccount}}
@@ -82,20 +80,20 @@
                     {{^isServiceAccount}}
                         {{#isLocal}}<span class="badge tag">local</span>{{/isLocal}}
                         {{^isLocal}}
-                            {{#providerName}}<span class="badge info">{{providerName}}</span> {{/providerName}}<span class="muted">{{issuer}}</span>
+                            {{#providerName}}<span class="badge purple">{{providerName}}</span> {{/providerName}}<span class="muted mono-small">{{issuer}}</span>
                         {{/isLocal}}
                     {{/isServiceAccount}}
                 </td>
                 <td>
-                    {{#oidcRoleNames}}<span class="badge info">{{.}} (OIDC)</span> {{/oidcRoleNames}}
+                    {{#oidcRoleNames}}<span class="badge purple">{{.}} (OIDC)</span> {{/oidcRoleNames}}
                     {{#directRoleNames}}<span class="badge tag">{{.}}</span> {{/directRoleNames}}
                     {{#hasUnmappedGroups}}
                         <a class="badge running" href="/admin/roles#group-inbox">{{unmappedGroupCount}} unmapped group(s)</a>
                     {{/hasUnmappedGroups}}
                     {{^hasAnyRoles}}{{^hasUnmappedGroups}}<span class="muted">no publish roles</span>{{/hasUnmappedGroups}}{{/hasAnyRoles}}
                 </td>
-                <td><span class="muted">{{keyCount}}</span></td>
-                <td>{{#lastLogin}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastLogin}}{{^lastLogin}}<span class="muted">never</span>{{/lastLogin}}</td>
+                <td class="mono-small nowrap-cell"><span class="muted">{{keyCount}}</span></td>
+                <td class="mono-small nowrap-cell">{{#lastLogin}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastLogin}}{{^lastLogin}}<span class="muted">never</span>{{/lastLogin}}</td>
                 <td class="cell-right">
                     <a class="button small" href="/admin/users/{{id}}/roles">Roles &amp; trace</a>
                     {{#isServiceAccount}}

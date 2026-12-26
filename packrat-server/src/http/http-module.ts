@@ -2,6 +2,7 @@
 // hands it the core services through a ModuleServices, and mounts the routers it returns at the phases they name.
 
 import type * as express from "express";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import type {TransactionService} from "@/core/transactions/transaction-service";
 import type {EntityManager} from "@mikro-orm/sql";
 import type {AuthController} from "@/http/auth/auth-controller";
@@ -81,6 +82,8 @@ export type ModuleOverviewPackage = {
     publishedBy: string | null;
     // shortened or full source commit hash, when recorded.
     commitSha: string | null;
+    // structured GitHub and CI build provenance, when recorded.
+    source?: TransactionSource | null;
 };
 
 // =====================================================================================================================

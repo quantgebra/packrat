@@ -1,6 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>npm packages</h1>
+        <h1>
+            <span>npm packages</span>
+            <span class="badge cyan">/npm/main/</span>
+        </h1>
         <p class="subtitle">Private Node.js and TypeScript packages served over the npm registry protocol.</p>
     </div>
 </div>
@@ -21,7 +24,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">.npmrc</div>
+                    <div class="install-box-caption"><span>.npmrc</span></div>
                     <pre id="npm-index-npmrc">{{npmrcSnippet}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="npm-index-npmrc">Copy</button>
@@ -30,24 +33,23 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/npm-ui">
-        <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter package name, description, or keyword..." aria-label="Find a package">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="/npm-ui">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
-        <div class="segmented" aria-label="Sort packages">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/npm-ui">
+            <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter package name, description, or keyword..." aria-label="Find a package">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="/npm-ui">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
+            <div class="segmented" aria-label="Sort packages">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#packages.length}}
-<div class="table-surface">
+    {{#packages.length}}
     <table class="data-table">
         <thead>
             <tr>
@@ -78,8 +80,10 @@
             {{/packages}}
         </tbody>
     </table>
+    {{/packages.length}}
+    {{^packages.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No packages found. Open a transaction and publish with <code>npm publish</code> to get started.</p>
+    </div>
+    {{/packages.length}}
 </div>
-{{/packages.length}}
-{{^packages.length}}
-<p class="package-empty">No packages found. Open a transaction and publish with <code>npm publish</code> to get started.</p>
-{{/packages.length}}

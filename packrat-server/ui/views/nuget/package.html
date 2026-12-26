@@ -1,10 +1,11 @@
-<div class="page-head" style="margin-bottom:6px;">
+<div class="page-head">
     <div>
         <h1>
             <span class="mono">{{id}}</span>
             <code class="pkg-version">{{version}}</code>
             {{#isLatest}}<span class="badge success">latest</span>{{/isLatest}}
             {{#size}}<span class="badge tag">nupkg &middot; {{size}}</span>{{/size}}
+            {{#license}}<span class="badge purple">{{license}}</span>{{/license}}
         </h1>
         {{#description}}<p class="subtitle">{{description}}</p>{{/description}}
     </div>
@@ -19,19 +20,43 @@
 </div>
 
 <div class="provenance-bar">
-    <span>Published <strong>{{published}}</strong>{{#publishedBy}} by <strong>{{publishedBy}}</strong>{{/publishedBy}}</span>
-    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
-    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
-    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
-    {{#authors}}<span>Authors <strong>{{authors}}</strong></span>{{/authors}}
-    {{#license}}<span>License <strong>{{license}}</strong></span>{{/license}}
-    <span>Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    {{#provenance.repoUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a></span>
+    </div>
+    {{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><code>{{provenance.shortCommitSha}}</code></span>
+    </div>
+    {{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Published</span>
+        <span class="prov-value"><span class="mono-small">{{published}}</span>{{#publishedBy}} &middot; <code>{{publishedBy}}</code>{{/publishedBy}}</span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value">Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    </div>
 </div>
 
 <div class="install-box">
     <div class="install-box-main">
-        <div class="install-box-caption">.NET CLI &mdash; /nuget/main/v3/index.json</div>
+        <div class="install-box-caption"><span>.NET CLI &mdash; <code>/nuget/main/v3/index.json</code></span></div>
         <pre id="nuget-install">{{install}}</pre>
     </div>
     <button class="install-copy-btn" type="button" data-copy="nuget-install">Copy</button>
@@ -56,14 +81,14 @@
                         <thead>
                             <tr>
                                 <th>Archive</th>
-                                <th>Size</th>
+                                <th class="cell-right">Size</th>
                                 <th class="cell-right">Downloads</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr>
                                 <td><a class="pkg-link" href="{{fileUrl}}">{{fileName}}</a></td>
-                                <td class="mono-small nowrap-cell">{{#size}}{{size}}{{/size}}{{^size}}&mdash;{{/size}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{#size}}{{size}}{{/size}}{{^size}}&mdash;{{/size}}</td>
                                 <td class="cell-right mono-small">{{fileDownloads}}</td>
                             </tr>
                         </tbody>
@@ -73,8 +98,8 @@
             <div class="tab-panel tab-dependencies">
                 {{#hasDependencies}}
                 {{#dependencyGroups}}
-                <div class="section-bar"><h2>{{title}}</h2></div>
                 <div class="table-surface">
+                    <div class="table-card-header"><h2>{{title}}</h2></div>
                     <table class="data-table">
                         <thead><tr><th>Package ID</th><th>Version Range</th></tr></thead>
                         <tbody>
@@ -91,12 +116,12 @@
             <div class="tab-panel tab-versions">
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Version</th><th>Downloads</th><th></th><th>Published</th></tr></thead>
+                        <thead><tr><th>Version</th><th class="cell-right">Downloads</th><th>Distribution</th><th>Published</th></tr></thead>
                         <tbody>
                             {{#versions}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
                                 <td><a href="{{url}}"><strong>{{version}}</strong></a>{{#isLatest}} <span class="badge success">latest</span>{{/isLatest}}</td>
-                                <td class="mono-small">{{downloadCount}}</td>
+                                <td class="cell-right mono-small">{{downloadCount}}</td>
                                 <td class="dl-cell"><div class="dl-bar"><div style="width: {{barWidth}}%;"></div></div></td>
                                 <td class="mono-small">{{published}}</td>
                             </tr>
@@ -126,7 +151,7 @@
             {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
             {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
             {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
         </div>
     </aside>
 </div>

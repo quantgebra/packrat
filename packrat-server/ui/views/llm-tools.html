@@ -1,47 +1,37 @@
 <div class="page-head">
     <div>
-        <h1>LLM tools</h1>
+        <h1>
+            <span>LLM tools</span>
+            <span class="badge purple">{{skillCount}} {{skillWord}} &middot; {{mcpToolCount}} MCP {{mcpToolWord}}</span>
+            <span class="badge success">Version-matched</span>
+        </h1>
         <p class="subtitle">
-            Agent skills (via <code>.well-known/agent-skills</code> &amp; <code>npx skills</code>) and the Model Context
-            Protocol (MCP) endpoint shipped with this PackRat server.
+            Agent skills (via <code>.well-known/agent-skills</code> &amp; <code>npx skills</code>) and the Streamable
+            HTTP Model Context Protocol (MCP) endpoint shipped with this PackRat server.
         </p>
     </div>
     <div class="page-actions">
         <a class="button" href="/account/keys">Manage API keys</a>
-        <a class="button" href="/llm-tools/skills.tar.gz">Download skills (.tar.gz)</a>
+        <a class="button primary" href="/llm-tools/skills.tar.gz">Download skills (.tar.gz)</a>
     </div>
 </div>
 
-<div class="llm-hero-card">
-    <div class="llm-hero-badges">
-        <span class="badge">Skills + MCP</span>
-        <span class="badge success">Version-matched to this server</span>
+<div class="provenance-bar">
+    <div class="prov-cell">
+        <span class="prov-label">Shipped Skills</span>
+        <span class="prov-value mono-strong">{{skillCount}} {{skillWord}}</span>
     </div>
-    <p class="llm-hero-note">
-        <strong>Agent skills</strong> teach coding agents (Claude Code, Antigravity, Kimi Code, Cursor, Codex) how to
-        configure native package clients (Maven, npm, NuGet, PyPI, OCI, Generic Artifacts), drive transactional CI
-        publishes with the <code>packrat</code> CLI, and administer or troubleshoot a PackRat server.
-        <strong>The MCP endpoint</strong> gives any MCP client live, read-only tools against this running server to
-        search repositories and packages, inspect versions, files, SHA-256 checksums, dependencies, download counts, and
-        GitHub build provenance, or examine publish transactions.
-    </p>
-    <div class="llm-meta-strip">
-        <div>
-            <div class="llm-meta-label">Shipped skills</div>
-            <div class="llm-meta-value mono">{{skillCount}} {{skillWord}}</div>
-        </div>
-        <div>
-            <div class="llm-meta-label">Well-known skills index</div>
-            <div class="llm-meta-value mono-small"><a href="/.well-known/agent-skills/index.json">{{wellKnownIndexUrl}}</a></div>
-        </div>
-        <div>
-            <div class="llm-meta-label">MCP endpoint</div>
-            <div class="llm-meta-value mono-small">{{mcpUrl}}</div>
-        </div>
-        <div>
-            <div class="llm-meta-label">MCP &amp; CLI auth</div>
-            <div class="llm-meta-value mono-small">~/.config/packrat/credentials.env (<a href="/account/keys">API keys</a>)</div>
-        </div>
+    <div class="prov-cell">
+        <span class="prov-label">Well-Known Discovery</span>
+        <span class="prov-value mono-small"><a href="/.well-known/agent-skills/index.json">{{wellKnownIndexUrl}}</a></span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Streamable HTTP MCP</span>
+        <span class="prov-value mono-small"><code>{{mcpUrl}}</code></span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">MCP &amp; CLI Auth</span>
+        <span class="prov-value mono-small"><code>~/.config/packrat/credentials.env</code> (<a href="/account/keys">API keys</a>)</span>
     </div>
 </div>
 
@@ -53,7 +43,7 @@
     PackRat publishes an Agent Skills Discovery v0.2.0 catalog at
     <code>{{wellKnownIndexUrl}}</code> (and <code>/.well-known/skills/index.json</code>) with SHA-256-verified skill
     archives matched to this server's exact build. Install or update them across your coding agents in one command with
-    <code>npx skills</code>—no API key required.
+    <code>npx skills</code>&mdash;no API key required.
 </p>
 
 <div class="skill-card-list">
@@ -99,7 +89,7 @@
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Recommended — Install all PackRat skills globally across detected agents</div>
+                <div class="install-box-caption"><span>Recommended &mdash; Install all PackRat skills globally across detected agents</span></div>
                 <pre id="llm-snippet-npx-install">{{npxSkillsInstallSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-npx-install">Copy</button>
@@ -107,37 +97,43 @@
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Interactive picker &amp; one-command updates after server upgrades</div>
+                <div class="install-box-caption"><span>Interactive picker &amp; one-command updates after server upgrades</span></div>
                 <pre id="llm-snippet-npx-interactive">{{npxSkillsInteractiveSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-npx-interactive">Copy</button>
         </div>
 
-        <details>
-            <summary class="mono-small muted">Offline / air-gapped fallback: download {{archiveFileName}} directly with curl or browser</summary>
-
-            <div class="install-box llm-snippet-box">
-                <div class="install-box-main">
-                    <div class="install-box-caption">Fallback A — Download and unpack with curl</div>
-                    <pre id="llm-snippet-curl">{{curlInstallSnippet}}</pre>
+        <details class="form-disclosure" style="margin-top:12px;">
+            <summary>
+                <span class="form-disclosure-title">
+                    <span class="form-disclosure-chevron" aria-hidden="true">&#9656;</span>
+                    <span>Offline / air-gapped fallback: download {{archiveFileName}} directly with curl or browser</span>
+                </span>
+            </summary>
+            <div class="form-disclosure-body">
+                <div class="install-box llm-snippet-box">
+                    <div class="install-box-main">
+                        <div class="install-box-caption"><span>Fallback A &mdash; Download and unpack with curl</span></div>
+                        <pre id="llm-snippet-curl">{{curlInstallSnippet}}</pre>
+                    </div>
+                    <button type="button" class="install-copy-btn" data-copy="llm-snippet-curl">Copy</button>
                 </div>
-                <button type="button" class="install-copy-btn" data-copy="llm-snippet-curl">Copy</button>
-            </div>
 
-            <div class="install-box llm-snippet-box">
-                <div class="install-box-main">
-                    <div class="install-box-caption">Fallback B — Unpack browser download (<a href="/llm-tools/skills.tar.gz">{{archiveFileName}}</a>)</div>
-                    <pre id="llm-snippet-tar">{{tarExtractSnippet}}</pre>
+                <div class="install-box llm-snippet-box">
+                    <div class="install-box-main">
+                        <div class="install-box-caption"><span>Fallback B &mdash; Unpack browser download (<a href="/llm-tools/skills.tar.gz">{{archiveFileName}}</a>)</span></div>
+                        <pre id="llm-snippet-tar">{{tarExtractSnippet}}</pre>
+                    </div>
+                    <button type="button" class="install-copy-btn" data-copy="llm-snippet-tar">Copy</button>
                 </div>
-                <button type="button" class="install-copy-btn" data-copy="llm-snippet-tar">Copy</button>
-            </div>
 
-            <div class="install-box llm-snippet-box">
-                <div class="install-box-main">
-                    <div class="install-box-caption">Manual symlinks for Claude Code, Antigravity, and Kimi Code</div>
-                    <pre id="llm-snippet-symlink">{{symlinkSnippet}}</pre>
+                <div class="install-box llm-snippet-box">
+                    <div class="install-box-main">
+                        <div class="install-box-caption"><span>Manual symlinks for Claude Code, Antigravity, and Kimi Code</span></div>
+                        <pre id="llm-snippet-symlink">{{symlinkSnippet}}</pre>
+                    </div>
+                    <button type="button" class="install-copy-btn" data-copy="llm-snippet-symlink">Copy</button>
                 </div>
-                <button type="button" class="install-copy-btn" data-copy="llm-snippet-symlink">Copy</button>
             </div>
         </details>
     </div>
@@ -167,7 +163,7 @@
         </p>
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">One-time workstation setup (replace pr_… with your read-only API key)</div>
+                <div class="install-box-caption"><span>One-time workstation setup (replace pr_&hellip; with your read-only API key)</span></div>
                 <pre id="llm-snippet-credentials">{{credentialsFileSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-credentials">Copy</button>
@@ -183,7 +179,7 @@
     <div class="panel-body">
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Claude Code — CLI one-liner</div>
+                <div class="install-box-caption"><span>Claude Code &mdash; CLI one-liner</span></div>
                 <pre id="llm-snippet-claude-cli">{{claudeCliSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-claude-cli">Copy</button>
@@ -191,7 +187,7 @@
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Claude Code — ~/.claude.json or .mcp.json</div>
+                <div class="install-box-caption"><span>Claude Code &mdash; ~/.claude.json or .mcp.json</span></div>
                 <pre id="llm-snippet-claude-json">{{claudeJsonSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-claude-json">Copy</button>
@@ -204,7 +200,7 @@
         </p>
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Kimi Code — Load PACKRAT_API_KEY from ~/.config/packrat/credentials.env</div>
+                <div class="install-box-caption"><span>Kimi Code &mdash; Load PACKRAT_API_KEY from ~/.config/packrat/credentials.env</span></div>
                 <pre id="llm-snippet-kimi-env">{{kimiEnvSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-kimi-env">Copy</button>
@@ -212,7 +208,7 @@
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Kimi Code — ~/.kimi-code/mcp.json (run /mcp in Kimi Code to verify)</div>
+                <div class="install-box-caption"><span>Kimi Code &mdash; ~/.kimi-code/mcp.json (run /mcp in Kimi Code to verify)</span></div>
                 <pre id="llm-snippet-kimi-json">{{kimiJsonSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-kimi-json">Copy</button>
@@ -220,7 +216,7 @@
 
         <div class="install-box llm-snippet-box">
             <div class="install-box-main">
-                <div class="install-box-caption">Antigravity — ~/.gemini/config/mcp_config.json</div>
+                <div class="install-box-caption"><span>Antigravity &mdash; ~/.gemini/config/mcp_config.json</span></div>
                 <pre id="llm-snippet-antigravity-json">{{streamableHttpJsonSnippet}}</pre>
             </div>
             <button type="button" class="install-copy-btn" data-copy="llm-snippet-antigravity-json">Copy</button>
@@ -228,21 +224,20 @@
     </div>
 </section>
 
-<div class="section-head">
-    <h2>MCP tools exposed by this server</h2>
-    <span class="badge tag">{{mcpToolCount}} {{mcpToolWord}}</span>
-</div>
-
-<div class="list-toolbar" data-filter-table="mcp-tools-table">
-    <div class="toolbar-search">
-        <input type="search" data-filter-query placeholder="Filter by tool name or description..." aria-label="Filter MCP tools">
+<div class="table-surface" style="margin-top:18px;">
+    <div class="table-card-header">
+        <div>
+            <h2>MCP tools exposed by this server ({{mcpToolCount}})</h2>
+            <p>All tools are read-only, reject ambient browser cookies, and are safe for personal API keys.</p>
+        </div>
     </div>
-    <div class="toolbar-meta">
-        <span>All tools are read-only and safe for personal API keys</span>
+    <div class="table-toolbar" data-filter-table="mcp-tools-table">
+        <div class="table-toolbar-search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+            <input type="search" data-filter-query placeholder="Filter by tool name or description..." aria-label="Filter MCP tools">
+        </div>
+        <span class="badge tag">{{mcpToolCount}} {{mcpToolWord}}</span>
     </div>
-</div>
-
-<div class="table-surface">
     <table id="mcp-tools-table" class="data-table">
         <thead>
             <tr>

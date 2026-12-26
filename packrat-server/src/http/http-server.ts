@@ -209,7 +209,7 @@ export class HttpServer {
             }
         }
 
-        app.use(new OverviewController(this.modules, this.pageRenderer).createRouter());
+        app.use(new OverviewController(this.modules, this.pageRenderer, this.packRatServer.downloadStats).createRouter());
         app.use(new LlmToolsController(this.skillsArchive, this.mcpTools, this.pageRenderer).createRouter());
         app.use(new SkillsController(this.skillsArchive).createRouter());
         const mcpRouter: express.Router = new McpEndpoint(

@@ -5,8 +5,11 @@ import * as express from "express";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
+import type {DownloadStats} from "@/core/stats/download-stats";
 import type {HttpModule, ModuleOverview, ModuleOverviewPackage, ModuleOverviewRepository} from "@/http/http-module";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as provenanceViewModule from "@/http/pages/provenance-view";
+import type {ProvenanceView} from "@/http/pages/provenance-view";
 
 // maximum number of recent publications shown on the overview feed.
 const MAXIMUM_RECENT_PACKAGE_COUNT: number = 12;
@@ -22,8 +25,16 @@ type OverviewRepositoryView = {
 };
 
 // =====================================================================================================================
+// one format filter chip in the Recently Published toolbar on views/overview.html.
+type OverviewModuleChipView = {
+    moduleName: string;
+    label: string;
+};
+
+// =====================================================================================================================
 // one package row rendered in the search results or the recent-publishes table of views/overview.html.
 type OverviewPackageView = {
+    moduleName: string;
     name: string;
     version: string;
     summary: string | null;
@@ -33,6 +44,14 @@ type OverviewPackageView = {
     publishedBy: string | null;
     shortCommit: string | null;
     hasCommitAndActor: boolean;
+    provenance: ProvenanceView;
+};
+
+// =====================================================================================================================
+// module overviews paired with total recorded downloads read inside one database transaction.
+type OverviewSnapshot = {
+    overviews: ModuleOverview[];
+    totalDownloads: number;
 };
 
 // =====================================================================================================================
@@ -41,12 +60,18 @@ type OverviewPageView = {
     query: string;
     hasQuery: boolean;
     isAdmin: boolean;
+    moduleCount: number;
+    moduleWord: string;
     totalPackages: string;
     packageWord: string;
+    totalDownloads: string;
+    provenanceCoverage: string;
+    provenanceFoot: string;
     repositoryCount: number;
     repositoryWord: string;
     repositories: OverviewRepositoryView[];
     hasRepositories: boolean;
+    moduleChips: OverviewModuleChipView[];
     recentPackages: OverviewPackageView[];
     hasRecentPackages: boolean;
     matches: OverviewPackageView[];
@@ -62,14 +87,28 @@ export class OverviewController {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // human-readable chip labels for each module registry key.
+    private static readonly moduleChipLabels: ReadonlyMap<string, string> = new Map([
+        ["oci", "OCI"],
+        ["maven", "Maven"],
+        ["npm", "npm"],
+        ["nuget", "NuGet"],
+        ["pypi", "PyPI"],
+        ["artifacts", "Artifacts"],
+    ]);
+
     // -----------------------------------------------------------------------------------------------------------------
     // format a package summary for either the recent feed or the global search table.
     private static packageView(item: ModuleOverviewPackage): OverviewPackageView {
-        const shortCommit: string | null = item.commitSha ? item.commitSha.slice(0, 8) : null;
+        const provenance: ProvenanceView = provenanceViewModule.formatProvenance(
+            item.source ?? (item.commitSha ? {githubCommit: item.commitSha} : null),
+        );
+        const shortCommit: string | null = provenance.shortCommitSha ?? (item.commitSha ? item.commitSha.slice(0, 8) : null);
         const publishedBy: string | null = item.publishedBy && item.publishedBy.length > 0 ? item.publishedBy : null;
         const isKnownDate: boolean = item.publishedAt.getTime() > 0;
         const publishedDate: string = isKnownDate ? item.publishedAt.toISOString().slice(0, 10) : "—";
         const result: OverviewPackageView = {
+            moduleName: item.moduleName,
             name: item.name,
             version: item.version,
             summary: item.summary,
@@ -79,21 +118,41 @@ export class OverviewController {
             publishedBy,
             shortCommit,
             hasCommitAndActor: shortCommit !== null && publishedBy !== null,
+            provenance,
         };
         return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // whether a package matches every search word across its name, version, mount, or summary.
+    // whether a package matches every search word across its name, version, mount, commit, or summary.
     private static doesPackageMatch(item: ModuleOverviewPackage, query: string): boolean {
         const words: string[] = query.toLowerCase().split(/\s+/).filter((word) => word.length > 0);
         const haystack: string = [
             item.name,
             item.version,
             item.mountLabel,
+            item.commitSha ?? "",
             item.summary ?? "",
         ].join(" ").toLowerCase();
         const result: boolean = words.every((word) => haystack.includes(word));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // build distinct format filter chips in enabled-repository order.
+    private static buildModuleChips(repositories: readonly ModuleOverviewRepository[]): OverviewModuleChipView[] {
+        const seen: Set<string> = new Set();
+        const result: OverviewModuleChipView[] = [];
+        for (const repository of repositories) {
+            if (!seen.has(repository.moduleName)) {
+                seen.add(repository.moduleName);
+                const label: string = OverviewController.moduleChipLabels.get(repository.moduleName) ?? repository.moduleName;
+                result.push({
+                    moduleName: repository.moduleName,
+                    label,
+                });
+            }
+        }
         return result;
     }
 
@@ -104,13 +163,16 @@ export class OverviewController {
     private readonly modules: readonly HttpModule[];
     // renders views/overview.html inside the shared shell.
     private readonly pageRenderer: PageRenderer;
+    // counts package-file downloads across all enabled repositories.
+    private readonly downloadStats: DownloadStats;
     // the overview page template.
     private readonly template: PageTemplate<OverviewPageView>;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(modules: readonly HttpModule[], pageRenderer: PageRenderer) {
+    constructor(modules: readonly HttpModule[], pageRenderer: PageRenderer, downloadStats: DownloadStats) {
         this.modules = modules;
         this.pageRenderer = pageRenderer;
+        this.downloadStats = downloadStats;
         this.template = pageRenderer.template<OverviewPageView>("overview.html");
     }
 
@@ -127,13 +189,14 @@ export class OverviewController {
     private async showOverview(request: express.Request, response: express.Response): Promise<void> {
         try {
             const rawQuery: string = typeof request.query.q === "string" ? request.query.q.trim().slice(0, 200) : "";
-            const overviews: ModuleOverview[] = await requestEntityManagers.entityManagerOf<EntityManager>(response).transactional(
-                (entityManager: EntityManager) => this.collectOverviews(entityManager),
+            const snapshot: OverviewSnapshot = await requestEntityManagers.entityManagerOf<EntityManager>(response).transactional(
+                (entityManager: EntityManager) => this.collectSnapshot(entityManager),
             );
             const origin: string = requestOrigin.originOf(request);
-            const allRepositories: ModuleOverviewRepository[] = overviews.flatMap((overview) => overview.repositories);
-            const allPackages: ModuleOverviewPackage[] = overviews.flatMap((overview) => overview.packages);
+            const allRepositories: ModuleOverviewRepository[] = snapshot.overviews.flatMap((overview) => overview.repositories);
+            const allPackages: ModuleOverviewPackage[] = snapshot.overviews.flatMap((overview) => overview.packages);
             const totalPackageCount: number = allRepositories.reduce((sum, repository) => sum + repository.packageCount, 0);
+            const moduleChips: OverviewModuleChipView[] = OverviewController.buildModuleChips(allRepositories);
             const repositories: OverviewRepositoryView[] = allRepositories.map((repository) => ({
                 label: repository.label,
                 browseUrl: repository.browseUrl,
@@ -144,8 +207,18 @@ export class OverviewController {
             const sortedByRecent: ModuleOverviewPackage[] = allPackages
                 .slice()
                 .sort((left, right) => right.publishedAt.getTime() - left.publishedAt.getTime() || left.name.localeCompare(right.name));
-            const recentSlice: ModuleOverviewPackage[] = sortedByRecent.slice(0, MAXIMUM_RECENT_PACKAGE_COUNT);
-            const recentPackages: OverviewPackageView[] = recentSlice.map((item) => OverviewController.packageView(item));
+            const allPackageViews: OverviewPackageView[] = sortedByRecent.map((item) => OverviewController.packageView(item));
+            const recentPackages: OverviewPackageView[] = allPackageViews.slice(0, MAXIMUM_RECENT_PACKAGE_COUNT);
+            const linkedCount: number = allPackageViews.filter(
+                (pkg) => pkg.provenance.hasProvenance || pkg.shortCommit !== null,
+            ).length;
+            let provenanceCoverage: string = "0";
+            let provenanceFoot: string = "Attach GitHub & CI run links via packrat CLI";
+            if (allPackageViews.length > 0) {
+                const percent: number = Math.round((linkedCount / allPackageViews.length) * 100);
+                provenanceCoverage = `${percent}%`;
+                provenanceFoot = `${linkedCount.toLocaleString("en-US")} of ${allPackageViews.length.toLocaleString("en-US")} latest releases linked to source/CI`;
+            }
             const hasQuery: boolean = rawQuery.length > 0;
             let matches: OverviewPackageView[] = [];
             if (hasQuery) {
@@ -158,12 +231,18 @@ export class OverviewController {
                 query: rawQuery,
                 hasQuery,
                 isAdmin: request.auth?.isAdmin === true,
+                moduleCount: moduleChips.length,
+                moduleWord: moduleChips.length === 1 ? "format" : "formats",
                 totalPackages: totalPackageCount.toLocaleString("en-US"),
                 packageWord: totalPackageCount === 1 ? "package" : "packages",
+                totalDownloads: snapshot.totalDownloads.toLocaleString("en-US"),
+                provenanceCoverage,
+                provenanceFoot,
                 repositoryCount: repositories.length,
                 repositoryWord: repositories.length === 1 ? "repository" : "repositories",
                 repositories,
                 hasRepositories: repositories.length > 0,
+                moduleChips,
                 recentPackages,
                 hasRecentPackages: recentPackages.length > 0,
                 matches,
@@ -186,14 +265,25 @@ export class OverviewController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // collect overview reports from each enabled module sequentially inside the caller's database transaction.
-    private async collectOverviews(entityManager: EntityManager): Promise<ModuleOverview[]> {
-        const result: ModuleOverview[] = [];
+    // collect overview reports from each enabled module plus total recorded downloads inside one transaction.
+    private async collectSnapshot(entityManager: EntityManager): Promise<OverviewSnapshot> {
+        const overviews: ModuleOverview[] = [];
         for (const module of this.modules) {
             if (module.browserOverview !== undefined) {
-                result.push(await module.browserOverview(entityManager));
+                overviews.push(await module.browserOverview(entityManager));
             }
         }
+        let totalDownloads: number = 0;
+        try {
+            totalDownloads = await this.downloadStats.totalDownloads(entityManager);
+        }
+        catch {
+            totalDownloads = 0;
+        }
+        const result: OverviewSnapshot = {
+            overviews,
+            totalDownloads,
+        };
         return result;
     }
 }

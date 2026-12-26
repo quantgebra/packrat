@@ -1,34 +1,28 @@
-# PackRat
+<h1 align="center">PackRat</h1>
 
-<p>
+<p align="center">
+  <strong>A lightweight, self-hosted multi-format artifact repository with atomic publish transactions, clickable CI build provenance, and built-in MCP &amp; agent skills.</strong>
+</p>
+
+<p align="center">
   <img src="./docs/images/overview-dashboard.png" alt="PackRat — Multi-format artifact repository overview" width="1440" style="max-width: 100%;">
 </p>
 
-**A lightweight, self-hosted multi-format artifact repository with atomic publish transactions, clickable CI build provenance, and built-in MCP & agent skills.**
+<p align="center">
+  PackRat speaks the native wire protocols of Maven, npm, NuGet v3, PyPI (PEP 503), and OCI containers &amp; artifacts (<code>/v2/</code>), alongside a versioned Generic Artifacts store&mdash;all inside one Node.js server and one persistent <code>/data</code> volume backed by SQLite or PostgreSQL. Multi-file releases stage inside atomic transactions, verify checksums before becoming visible, and carry clickable links back to their source repository, Git commit, and CI workflow run without requiring JVM clusters, external search nodes, or object-store infrastructure.
+</p>
 
-PackRat speaks the native wire protocols of Maven, npm, NuGet v3, PyPI (PEP 503), and OCI containers & artifacts (`/v2/`), alongside a versioned Generic Artifacts store—all inside one Node.js server and one persistent `/data` volume backed by SQLite or PostgreSQL. Multi-file releases stage inside atomic transactions, verify checksums before becoming visible, and carry clickable links back to their source repository, Git commit, and CI workflow run without requiring JVM clusters, external search nodes, or object-store infrastructure.
+<p align="center">
+  <a href="#quick-start"><strong>Quick Start</strong></a> &middot;
+  <a href="#why-packrat"><strong>Why PackRat</strong></a> &middot;
+  <a href="#features"><strong>Features</strong></a> &middot;
+  <a href="#ai-and-mcp-integration"><strong>AI &amp; MCP</strong></a> &middot;
+  <a href="#repository-structure"><strong>Architecture</strong></a> &middot;
+  <a href="#building-docker-images"><strong>Docker</strong></a> &middot;
+  <a href="./docs/screenshots.md"><strong>View more screenshots</strong></a>
+</p>
 
-<details>
-  <summary><strong>View more screenshots</strong></summary>
-  <br>
-  <p><strong>OCI container registry — consolidated tag pills, digest pull commands, and clickable GitHub &amp; CI build provenance</strong></p>
-  <img src="./docs/images/oci-repository-provenance.png" alt="PackRat — OCI container repository with consolidated tags and build provenance" width="100%">
-  <br><br>
-  <p><strong>Maven release workbench — verified checksum sidecars, copyable POM snippet, and release provenance</strong></p>
-  <img src="./docs/images/maven-release-provenance.png" alt="PackRat — Maven release detail view with checksum sidecars and build provenance" width="100%">
-  <br><br>
-  <p><strong>Unified RBAC — server-maintained repository publish roles, path-prefix rules, and OIDC group mappings</strong></p>
-  <img src="./docs/images/rbac-roles-permissions.png" alt="PackRat — Unified RBAC roles, permission rules, and OIDC group mappings" width="100%">
-  <br><br>
-  <p><strong>AI &amp; LLM tools — one-command Agent Skills Discovery (<code>npx skills</code>) and Streamable HTTP <code>/mcp</code> server</strong></p>
-  <img src="./docs/images/llm-tools-mcp.png" alt="PackRat — Built-in Agent Skills Discovery and Streamable HTTP MCP workbench" width="100%">
-</details>
-
-<br>
-
-[**Quick Start**](#quick-start) · [**Why PackRat**](#why-packrat) · [**Features**](#features) · [**AI & MCP**](#ai-and-mcp-integration) · [**Architecture**](#repository-structure) · [**Docker**](#building-docker-images)
-
-<p>
+<p align="center">
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
   </a>
@@ -329,7 +323,8 @@ packrat/
 │   ├── compose.yaml            # Hardened Docker Compose deployment (read-only rootfs, cap_drop ALL, /data volume)
 │   └── entrypoint.sh           # Arbitrary UID:GID nss_wrapper pass-through (never runs as root)
 ├── docs/
-│   └── images/                 # Product UI screenshots referenced by README.md
+│   ├── images/                 # Product UI screenshots referenced by README.md and docs/screenshots.md
+│   └── screenshots.md          # Full product UI screenshot gallery
 ├── packrat-server/             # @quantgebra/packrat-server — Express 5 server, UI, protocols, RBAC, and /mcp
 │   ├── docs/                   # Sign-in, Maven transactional deploy, npm, PyPI, and OCI protocol guides
 │   ├── src/
@@ -491,6 +486,7 @@ Please **do not** report security vulnerabilities in public GitHub issues. Repor
 ## Links
 
 - **Documentation**:
+  - [Product UI screenshot gallery (`docs/screenshots.md`)](./docs/screenshots.md)
   - [PackRat Server package (`@quantgebra/packrat-server`)](./packrat-server/README.md)
   - [PackRat CLI reference (`@quantgebra/packrat-cli`)](./packrat-cli/README.md)
   - [PackRat Agent Skills (`@quantgebra/packrat-skills`)](./packrat-skills/README.md)

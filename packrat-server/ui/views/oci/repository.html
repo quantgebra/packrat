@@ -1,4 +1,4 @@
-<div class="page-head" style="margin-bottom:6px;">
+<div class="page-head">
     <div>
         <h1>
             <span class="mono">{{repositoryName}}</span>
@@ -27,14 +27,38 @@
 </div>
 
 <div class="provenance-bar">
-    <span>Updated <strong>{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</strong></span>
-    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
-    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
-    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
-    <span>Media type <code>{{mediaType}}</code></span>
-    {{#artifactType}}<span>Artifact <code>{{artifactType}}</code></span>{{/artifactType}}
-    <span>Pulls <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    {{#provenance.repoUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a></span>
+    </div>
+    {{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><code>{{provenance.shortCommitSha}}</code></span>
+    </div>
+    {{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Updated</span>
+        <span class="prov-value mono-small">{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value">Pulls <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    </div>
 </div>
 
 {{#notice}}<p class="notice" role="status">{{notice}}</p>{{/notice}}
@@ -43,7 +67,7 @@
 {{#pullByTag}}
 <div class="install-box" style="margin-bottom:10px;">
     <div class="install-box-main">
-        <div class="install-box-caption">Pull this tag</div>
+        <div class="install-box-caption"><span>Pull this tag</span></div>
         <pre id="oci-pull-tag">{{pullByTag}}</pre>
     </div>
     <button class="install-copy-btn" type="button" data-copy="oci-pull-tag">Copy</button>
@@ -51,7 +75,7 @@
 {{/pullByTag}}
 <div class="install-box">
     <div class="install-box-main">
-        <div class="install-box-caption">Pull this manifest by digest</div>
+        <div class="install-box-caption"><span>Pull this manifest by digest</span></div>
         <pre id="oci-pull-digest">{{pullByDigest}}</pre>
     </div>
     <button class="install-copy-btn" type="button" data-copy="oci-pull-digest">Copy</button>
@@ -72,7 +96,15 @@
                 {{#taggedVersions.length}}
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Tags</th><th>Manifest Digest</th><th>Size</th><th>Pulls</th><th>Updated</th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th>Consolidated Tags &amp; Build Provenance</th>
+                                <th>Manifest Digest</th>
+                                <th class="cell-right">Size</th>
+                                <th class="cell-right">Pulls</th>
+                                <th>Updated</th>
+                            </tr>
+                        </thead>
                         <tbody>
                             {{#taggedVersions}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
@@ -83,16 +115,16 @@
                                         {{/tags}}
                                     </div>
                                     {{#provenance.hasProvenance}}
-                                    <div class="pkg-summary-line">
-                                        {{#provenance.commitUrl}}Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}Commit <code>{{provenance.shortCommitSha}}</code>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{#provenance.buildUrl}}{{#provenance.commitSha}} &middot; {{/provenance.commitSha}}Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a>{{/provenance.buildUrl}}
+                                    <div class="pkg-summary-line" style="margin-top:6px;">
+                                        {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}{{/provenance.commitSha}}{{#provenance.buildUrl}}{{#provenance.commitSha}}<span>&middot;</span>{{/provenance.commitSha}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}{{/provenance.commitSha}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
                                     </div>
                                     {{/provenance.hasProvenance}}
                                 </td>
                                 <td class="nowrap-cell">
                                     <span class="inline-flex-cell"><a href="{{digestUrl}}" title="{{digest}}"><code>{{shortDigest}}</code></a> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
                                 </td>
-                                <td class="mono-small nowrap-cell">{{size}}</td>
-                                <td class="mono-small nowrap-cell">{{downloadCount}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{size}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{downloadCount}}</td>
                                 <td class="mono-small nowrap-cell">{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</td>
                             </tr>
                             {{/taggedVersions}}
@@ -105,7 +137,16 @@
             <div class="tab-panel tab-manifests">
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Digest</th><th>Tags</th><th>Media Type</th><th>Size</th><th>Pulls</th><th>Published</th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th>Digest</th>
+                                <th>Tags</th>
+                                <th>Media Type</th>
+                                <th class="cell-right">Size</th>
+                                <th class="cell-right">Pulls</th>
+                                <th>Published</th>
+                            </tr>
+                        </thead>
                         <tbody>
                             {{#manifests}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
@@ -123,8 +164,8 @@
                                     {{^tags.length}}<span class="muted mono-small">untagged</span>{{/tags.length}}
                                 </td>
                                 <td class="mono-small">{{mediaType}}</td>
-                                <td class="mono-small nowrap-cell">{{size}}</td>
-                                <td class="mono-small nowrap-cell">{{downloadCount}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{size}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{downloadCount}}</td>
                                 <td class="mono-small nowrap-cell">{{#published}}<time data-local datetime="{{iso}}">{{display}}</time>{{/published}}</td>
                             </tr>
                             {{/manifests}}
@@ -149,7 +190,7 @@
     </div>
     <aside>
         <div class="rail-card">
-            <h4>Repository Details</h4>
+            <h4>Manifest &amp; Provenance Dossier</h4>
             <div class="rail-row"><span class="rail-label">Registry</span><span class="kv-val"><code>/v2/</code></span></div>
             <div class="rail-row"><span class="rail-label">Media type</span><span class="kv-val"><code>{{mediaType}}</code></span></div>
             {{#artifactType}}<div class="rail-row"><span class="rail-label">Artifact type</span><span class="kv-val">{{artifactType}}</span></div>{{/artifactType}}
@@ -159,18 +200,20 @@
             {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
             {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
             {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
             <div class="rail-row"><span class="rail-label">Credentials</span><span class="kv-val"><a href="/account/keys">API keys &rarr;</a></span></div>
         </div>
         {{#deletion}}
         <details class="danger-disclosure">
             <summary>Delete OCI repository</summary>
-            <p class="package-muted" style="margin:8px 0 0;">Deletion marks this repository's tag, manifest, and blob references as deleted while leaving shared CAS blobs intact. Requires no recorded pulls.</p>
-            <div class="danger-actions">
-                <form method="post" action="{{deleteUrl}}" class="oci-delete" data-confirm="Delete OCI repository {{repositoryName}}? Its tags and manifests will no longer be available.">
-                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                    <button class="button small danger" type="submit">Delete repository</button>
-                </form>
+            <div class="danger-disclosure-body">
+                <p class="package-muted" style="margin:0;">Deletion marks this repository's tag, manifest, and blob references as deleted while leaving shared CAS blobs intact. Requires no recorded pulls.</p>
+                <div class="danger-actions">
+                    <form method="post" action="{{deleteUrl}}" class="oci-delete" data-confirm="Delete OCI repository {{repositoryName}}? Its tags and manifests will no longer be available.">
+                        <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                        <button class="button small danger" type="submit">Delete repository</button>
+                    </form>
+                </div>
             </div>
         </details>
         {{/deletion}}

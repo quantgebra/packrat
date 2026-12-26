@@ -23,7 +23,7 @@ import type {OciDeletionReport} from "@/modules/oci/oci-deletion-service";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciModule} from "@/modules/oci/oci-module";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
-import type {OciCatalogTag, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
+import type {OciCatalogTag, OciManifestMetadata, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 
 // =====================================================================================================================
@@ -58,6 +58,7 @@ type OciRepositoryRowView = {
     repositoryName: string;
     url: string;
     description: string | null;
+    provenance: ProvenanceView;
     tagSummary: string;
     manifestSummary: string;
     downloadCount: string;
@@ -465,13 +466,6 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    private static descriptionOf(manifest: OciManifestEntity | undefined): string | null {
-        const annotations: Record<string, string> = manifest?.annotations() ?? {};
-        const result: string | null = annotations["org.opencontainers.image.description"] || null;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
     private static annotationRows(manifest: OciManifestEntity): OciAnnotationRowView[] {
         const entries: Array<[string, string]> = Object.entries(manifest.annotations());
         const sortedEntries: Array<[string, string]> = entries.sort(([left], [right]) => left.localeCompare(right));
@@ -653,8 +647,8 @@ export class OciPageController {
                     || left.repository.repositoryName.localeCompare(right.repository.repositoryName));
             }
             const registryHost: string = new URL(requestOrigin.originOf(req)).host;
-            const repositories: OciRepositoryRowView[] = sortable.map((entry) =>
-                this.repositoryRow(entry, registryHost),
+            const repositories: OciRepositoryRowView[] = await Promise.all(
+                sortable.map((entry) => this.repositoryRow(entry, registryHost)),
             );
             const dockerLoginCommand: string = `docker login ${registryHost}`;
             const pushSetupSnippet: string =
@@ -714,10 +708,18 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    private repositoryRow(entry: OciSortableRepository, registryHost: string): OciRepositoryRowView {
+    private async repositoryRow(entry: OciSortableRepository, registryHost: string): Promise<OciRepositoryRowView> {
         const repository: OciRepositoryDetails = entry.repository;
         const currentVersion: OciTaggedVersion | null = entry.currentVersion;
         const latestManifest: OciManifestEntity | undefined = repository.manifests[repository.manifests.length - 1];
+        const chosenManifest: OciManifestEntity | undefined = currentVersion?.manifest ?? latestManifest;
+        let description: string | null = null;
+        let provenance: ProvenanceView = provenanceViewModule.formatProvenance(null);
+        if (chosenManifest !== undefined) {
+            const metadata: OciManifestMetadata = await this.ociRepository.manifestMetadata(chosenManifest);
+            description = metadata.description;
+            provenance = provenanceViewModule.formatProvenance(metadata.source);
+        }
         let pullTarget: string;
         if (currentVersion !== null) {
             pullTarget = `${registryHost}/${repository.repositoryName}:${currentVersion.primaryTag.name}`;
@@ -734,7 +736,8 @@ export class OciPageController {
         const result: OciRepositoryRowView = {
             repositoryName: repository.repositoryName,
             url: OciPageController.repositoryUrl(repository.repositoryName),
-            description: OciPageController.descriptionOf(currentVersion?.manifest ?? latestManifest),
+            description,
+            provenance,
             tagSummary: OciPageController.countLabel(repository.tags.length, "tag"),
             manifestSummary: OciPageController.countLabel(repository.manifests.length, "manifest"),
             downloadCount: entry.totalDownloads.toLocaleString("en-US"),
@@ -861,6 +864,22 @@ export class OciPageController {
                     const versionByDigest: Map<string, OciTaggedVersion> = new Map(
                         taggedVersions.map((version) => [version.manifest.digest, version]),
                     );
+                    const uniqueManifests: Map<string, OciManifestEntity> = new Map([
+                        [selectedManifest.digest, selectedManifest],
+                        ...taggedVersions.map(
+                            (version): [string, OciManifestEntity] => [version.manifest.digest, version.manifest],
+                        ),
+                    ]);
+                    const metadataEntries: Array<[string, OciManifestMetadata]> = await Promise.all(
+                        [...uniqueManifests.entries()].map(
+                            async ([digestKey, manifestItem]): Promise<[string, OciManifestMetadata]> => [
+                                digestKey,
+                                await this.ociRepository.manifestMetadata(manifestItem),
+                            ],
+                        ),
+                    );
+                    const metadataByDigest: Map<string, OciManifestMetadata> = new Map(metadataEntries);
+                    const selectedMetadata: OciManifestMetadata = metadataByDigest.get(selectedManifest.digest)!;
                     const selectedManifestDownloads: number = downloadsByDigest.get(selectedManifest.digest) ?? 0;
                     const content: string = this.repositoryTemplate.render({
                         repositoryName,
@@ -868,7 +887,7 @@ export class OciPageController {
                         shortReference,
                         siblingTags,
                         hasSiblingTags: siblingTags.length > 0,
-                        description: OciPageController.descriptionOf(selectedManifest),
+                        description: selectedMetadata.description,
                         totalDownloads: totalDownloads.toLocaleString("en-US"),
                         versionDownloads: selectedManifestDownloads.toLocaleString("en-US"),
                         updated: timeViewModule.formatTime(selectedDate),
@@ -887,7 +906,9 @@ export class OciPageController {
                             size: OciPageController.formatSize(version.manifest.size),
                             downloadCount: (downloadsByDigest.get(version.manifest.digest) ?? 0).toLocaleString("en-US"),
                             updated: timeViewModule.formatTime(version.updatedAt),
-                            provenance: provenanceViewModule.formatProvenance(version.manifest.effectiveSource()),
+                            provenance: provenanceViewModule.formatProvenance(
+                                metadataByDigest.get(version.manifest.digest)?.source,
+                            ),
                             isCurrent: version.manifest.digest === selectedManifest.digest,
                         })),
                         taggedVersionCount: taggedVersions.length,
@@ -913,7 +934,7 @@ export class OciPageController {
                         pullByDigest: `docker pull ${imageReference}@${selectedManifest.digest}`,
                         mediaType: selectedManifest.mediaType,
                         artifactType: selectedManifest.artifactType,
-                        provenance: provenanceViewModule.formatProvenance(selectedManifest.effectiveSource()),
+                        provenance: provenanceViewModule.formatProvenance(selectedMetadata.source),
                         tagCount: repository.tags.length,
                         manifestCount: repository.manifests.length,
                         notice: typeof req.query.notice === "string" ? req.query.notice : null,

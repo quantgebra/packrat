@@ -84,6 +84,14 @@ export class DownloadCountEntity {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // sum every recorded file download across all repositories in the caller's transaction.
+    static async sumAll(entityManager: EntityManager): Promise<number> {
+        const rows: DownloadCountEntity[] = await entityManager.find(DownloadCountEntity, {});
+        const result: number = rows.reduce((sum, row) => sum + row.downloadCount, 0);
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================

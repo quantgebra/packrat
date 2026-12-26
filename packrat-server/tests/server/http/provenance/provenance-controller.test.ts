@@ -578,4 +578,132 @@ describe("Build provenance across transactions, PUT /api/provenance, UIs, and MC
             .expect(200);
         expect(failedLogs.body.items.length).toBeGreaterThanOrEqual(6);
     }, TEST_TIMEOUT_MS);
+
+    it("falls back to Docker/OCI config.Labels across image manifests and OCI indexes, and renders provenance on /oci-ui list rows", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const personalKey: string = await uploadKeyFixture.createPersonalApiKey(testUtils.testDatabase);
+        const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(
+            testServer.app,
+            {loginName: "oci-config-labels-viewer"},
+        );
+
+        // Push a Docker Buildx-style OCI Image Index whose outer annotations are empty ({}) and whose child image
+        // manifest stores org.opencontainers.image.* inside the config JSON blob's config.Labels.
+        const configBytes: Buffer = Buffer.from(
+            JSON.stringify({
+                architecture: "amd64",
+                os: "linux",
+                config: {
+                    Labels: {
+                        "org.opencontainers.image.source": "https://github.com/quantgebra/bearpond",
+                        "org.opencontainers.image.revision": "93f810a1234567890abcdef1234567890abcdef1",
+                        "org.opencontainers.image.description": "BearPond versioned dataset server",
+                    },
+                },
+            }),
+        );
+        const configDigest: OciDigest = OciDigest.fromBytes(configBytes);
+        const startedBlob: request.Response = await request(testServer.app)
+            .post("/v2/bearpond/blobs/uploads/")
+            .auth("token", uploadKey)
+            .expect(202);
+        await request(testServer.app)
+            .put(startedBlob.headers.location)
+            .query({digest: configDigest.value})
+            .auth("token", uploadKey)
+            .set("Content-Type", "application/octet-stream")
+            .send(configBytes)
+            .expect(201);
+
+        const childManifestBytes: Buffer = Buffer.from(
+            JSON.stringify({
+                schemaVersion: 2,
+                mediaType: "application/vnd.oci.image.manifest.v1+json",
+                config: {
+                    mediaType: "application/vnd.oci.image.config.v1+json",
+                    digest: configDigest.value,
+                    size: configBytes.length,
+                },
+                layers: [],
+            }),
+        );
+        const childManifestDigest: OciDigest = OciDigest.fromBytes(childManifestBytes);
+        await request(testServer.app)
+            .put(`/v2/bearpond/manifests/${childManifestDigest.value}`)
+            .auth("token", uploadKey)
+            .set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+            .send(childManifestBytes.toString("utf8"))
+            .expect(201);
+
+        const indexBytes: Buffer = Buffer.from(
+            JSON.stringify({
+                schemaVersion: 2,
+                mediaType: "application/vnd.oci.image.index.v1+json",
+                manifests: [
+                    {
+                        mediaType: "application/vnd.oci.image.manifest.v1+json",
+                        digest: childManifestDigest.value,
+                        size: childManifestBytes.length,
+                    },
+                ],
+            }),
+        );
+        const indexDigest: string = OciDigest.fromBytes(indexBytes).value;
+        await request(testServer.app)
+            .put("/v2/bearpond/manifests/0.1.0-70-93f810a")
+            .auth("token", uploadKey)
+            .set("Content-Type", "application/vnd.oci.image.index.v1+json")
+            .send(indexBytes.toString("utf8"))
+            .expect(201);
+
+        // Before PUT /api/provenance: /oci-ui list page, /oci-ui/repository/bearpond, and /mcp all resolve repo,
+        // commit, and description retroactively from config.Labels!
+        const ociIndexBefore: request.Response = await browser.get("/oci-ui").expect(200);
+        expect(ociIndexBefore.text).toContain("BearPond versioned dataset server");
+        expect(ociIndexBefore.text).toContain('href="https://github.com/quantgebra/bearpond"');
+        expect(ociIndexBefore.text).toContain(
+            'href="https://github.com/quantgebra/bearpond/commit/93f810a1234567890abcdef1234567890abcdef1"',
+        );
+
+        const ociRepoBefore: request.Response = await browser.get("/oci-ui/repository/bearpond").expect(200);
+        expect(ociRepoBefore.text).toContain("BearPond versioned dataset server");
+        expect(ociRepoBefore.text).toContain(
+            'href="https://github.com/quantgebra/bearpond/commit/93f810a1234567890abcdef1234567890abcdef1"',
+        );
+
+        const mcpBefore: {source: Record<string, string>} = await callMcpJson(
+            testServer.app,
+            personalKey,
+            "get_package_version",
+            {
+                mountPath: "/oci/main",
+                packageName: "bearpond",
+                version: "0.1.0-70-93f810a",
+            },
+        );
+        expect(mcpBefore.source).toEqual({
+            githubRepo: "https://github.com/quantgebra/bearpond",
+            githubCommit: "93f810a1234567890abcdef1234567890abcdef1",
+        });
+
+        // Write-once PUT /api/provenance is NOT blocked by config.Labels and adds the GitHub Actions workflow run link!
+        await request(testServer.app)
+            .put("/api/provenance")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send({
+                format: "oci",
+                packageName: "bearpond",
+                version: indexDigest,
+                githubRepo: "https://github.com/quantgebra/bearpond",
+                githubCommit: "93f810a1234567890abcdef1234567890abcdef1",
+                buildUrl: "https://github.com/quantgebra/bearpond/actions/runs/998877",
+                buildLabel: "CI and Publish #70",
+            })
+            .expect(200);
+
+        const ociIndexAfter: request.Response = await browser.get("/oci-ui").expect(200);
+        expect(ociIndexAfter.text).toContain('href="https://github.com/quantgebra/bearpond/actions/runs/998877"');
+        expect(ociIndexAfter.text).toContain("CI and Publish #70");
+    }, TEST_TIMEOUT_MS);
 });

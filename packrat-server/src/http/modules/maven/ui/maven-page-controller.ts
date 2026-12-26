@@ -143,6 +143,20 @@ export class MavenPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // build the Gradle Kotlin DSL dependency declaration for a release.
+    private static dependencyGradleKotlin(coordinates: MavenCoordinates, packaging: string): string {
+        const notation: string = `${coordinates.groupId}:${coordinates.artifactId}:${coordinates.version}`;
+        let result: string;
+        if (packaging === "pom") {
+            result = `implementation(platform("${notation}"))`;
+        }
+        else {
+            result = `implementation("${notation}")`;
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // build the client repository and credentials snippet shown in the index connection drawer.
     private static clientSetupSnippet(repositoryName: string, endpointUrl: string): string {
         const serverId: string = `packrat-${repositoryName}`;
@@ -528,6 +542,7 @@ export class MavenPageController {
         });
         const build: ReleaseBuildVersion = new MavenVersion(coordinates.version).display();
         const dependency: string = MavenPageController.dependencyXml(coordinates, listing.packaging);
+        const gradleDependency: string = MavenPageController.dependencyGradleKotlin(coordinates, listing.packaging);
         const mainFile: MavenRepoFileMetadata | null = listing.files.find((file) => file.fileName.endsWith(`.${listing.packaging}`)) ?? listing.files[0] ?? null;
         const hasReadme: boolean = aboutHtml !== null;
         const result: MavenPackageView = {
@@ -555,6 +570,7 @@ export class MavenPageController {
             createdBy: listing.createdBy,
             sizeChip: mainFile ? MavenPageController.formatSize(mainFile.size) : null,
             dependency,
+            gradleDependency,
             projectUrl: MavenPageController.safeUrl(listing.projectUrl),
             scmUrl: MavenPageController.safeUrl(listing.scmUrl),
             licenseText: listing.licenses.length > 0 ? listing.licenses.join(", ") : null,

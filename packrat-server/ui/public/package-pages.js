@@ -127,12 +127,14 @@ export class PackageBrowserPage {
     // localize <time data-local datetime="..."> elements to the viewer's time zone while keeping ISO in title.
     /** @returns {void} */
     #localizeTimes() {
+        /** @param {number} value @returns {string} */
+        const pad = (value) => String(value).padStart(2, "0");
         for (const element of document.querySelectorAll("time[data-local]")) {
             if (element instanceof HTMLTimeElement && element.dateTime) {
                 const parsed = new Date(element.dateTime);
                 if (!Number.isNaN(parsed.getTime())) {
                     element.title = element.dateTime;
-                    element.textContent = parsed.toLocaleString();
+                    element.textContent = `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
                 }
             }
         }
@@ -154,7 +156,7 @@ export class PackageBrowserPage {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // filter table rows client-side by text search and data-* attribute dropdowns.
+    // filter table rows client-side by text search, data-* attribute dropdowns, and clickable filter chips.
     /** @returns {void} */
     #wireTableFilters() {
         for (const bar of document.querySelectorAll("[data-filter-table]")) {
@@ -169,7 +171,13 @@ export class PackageBrowserPage {
                 const selects = [...bar.querySelectorAll("select[data-filter-attr]")].filter(
                     (el) => el instanceof HTMLSelectElement,
                 );
-                if (table && (queryInput || selects.length > 0)) {
+                /** @type {HTMLButtonElement[]} */
+                const chips = [...bar.querySelectorAll("button[data-filter-chip]")].filter(
+                    (el) => el instanceof HTMLButtonElement,
+                );
+                /** @type {Map<string, string>} */
+                const activeChips = new Map();
+                if (table && (queryInput || selects.length > 0 || chips.length > 0)) {
                     const applyFilter = () => {
                         /** @type {string[]} */
                         const words = queryInput
@@ -197,6 +205,17 @@ export class PackageBrowserPage {
                                         }
                                     }
                                 }
+                                for (const [attrName, expected] of activeChips.entries()) {
+                                    if (isVisible && expected !== "" && attrName !== "") {
+                                        const metaEl = row.querySelector("[data-row-meta]");
+                                        const metaDataset = metaEl instanceof HTMLElement ? metaEl.dataset : row.dataset;
+                                        const actual = (row.dataset[attrName] ?? metaDataset[attrName] ?? "").toLowerCase();
+                                        const tokens = actual.split(/\s+/).filter((part) => part !== "");
+                                        if (actual !== expected && !tokens.includes(expected)) {
+                                            isVisible = false;
+                                        }
+                                    }
+                                }
                                 row.hidden = !isVisible;
                             }
                         }
@@ -207,7 +226,48 @@ export class PackageBrowserPage {
                     for (const select of selects) {
                         select.addEventListener("change", applyFilter);
                     }
+                    for (const chip of chips) {
+                        chip.addEventListener("click", () => {
+                            /** @type {string} */
+                            const attrName = chip.dataset.filterChip || "";
+                            /** @type {string} */
+                            const chipValue = (chip.dataset.filterVal || "").toLowerCase();
+                            activeChips.set(attrName, chipValue);
+                            for (const sibling of chips) {
+                                if ((sibling.dataset.filterChip || "") === attrName) {
+                                    sibling.classList.toggle("active", sibling === chip);
+                                }
+                            }
+                            applyFilter();
+                        });
+                    }
                 }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // switch inline CodeSnippet <pre> blocks between alternative formats (such as Maven pom.xml and Gradle Kotlin).
+    /** @returns {void} */
+    #wireSnippetSwitchers() {
+        for (const chip of document.querySelectorAll("button[data-snippet-target]")) {
+            if (chip instanceof HTMLButtonElement) {
+                chip.addEventListener("click", () => {
+                    /** @type {string} */
+                    const targetId = chip.dataset.snippetTarget || "";
+                    /** @type {string | undefined} */
+                    const snippetValue = chip.dataset.snippetValue;
+                    /** @type {HTMLElement | null} */
+                    const targetEl = targetId ? document.getElementById(targetId) : null;
+                    if (targetEl && snippetValue !== undefined) {
+                        targetEl.textContent = snippetValue;
+                        for (const sibling of document.querySelectorAll("button[data-snippet-target]")) {
+                            if (sibling instanceof HTMLButtonElement && sibling.dataset.snippetTarget === targetId) {
+                                sibling.classList.toggle("active", sibling === chip);
+                            }
+                        }
+                    }
+                });
             }
         }
     }
@@ -605,6 +665,7 @@ export class PackageBrowserPage {
         this.#localizeTimes();
         this.#wireVersionSelects();
         this.#wireTableFilters();
+        this.#wireSnippetSwitchers();
         this.#wireRoleCheckboxFilters();
         this.#wireInlineConfirm();
         this.#wireConditionalSections();

@@ -1,6 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>NuGet packages</h1>
+        <h1>
+            <span>NuGet packages</span>
+            <span class="badge cyan">/nuget/main/v3/index.json</span>
+        </h1>
         <p class="subtitle">Private .NET libraries served over the NuGet v3 feed protocol.</p>
     </div>
 </div>
@@ -21,7 +24,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">.NET CLI Source Registration</div>
+                    <div class="install-box-caption"><span>.NET CLI Source Registration</span></div>
                     <pre id="nuget-source-setup">{{sourceSetupCommand}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="nuget-source-setup">Copy</button>
@@ -30,24 +33,23 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/nuget-ui">
-        <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter package ID, description, or tag..." aria-label="Find a package">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="/nuget-ui">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
-        <div class="segmented" aria-label="Sort packages">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/nuget-ui">
+            <input id="search" name="q" type="search" value="{{query}}" placeholder="Filter package ID, description, or tag..." aria-label="Find a package">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="/nuget-ui">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
+            <div class="segmented" aria-label="Sort packages">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#packages.length}}
-<div class="table-surface">
+    {{#packages.length}}
     <table class="data-table">
         <thead>
             <tr>
@@ -78,8 +80,10 @@
             {{/packages}}
         </tbody>
     </table>
+    {{/packages.length}}
+    {{^packages.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No packages found. Push a <code>.nupkg</code> archive with the NuGet client to get started.</p>
+    </div>
+    {{/packages.length}}
 </div>
-{{/packages.length}}
-{{^packages.length}}
-<p class="package-empty">No packages found. Push a <code>.nupkg</code> archive with the NuGet client to get started.</p>
-{{/packages.length}}

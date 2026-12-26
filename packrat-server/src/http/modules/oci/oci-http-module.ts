@@ -2,7 +2,7 @@
 
 import type {EntityManager} from "@mikro-orm/sql";
 import {OciModule} from "@/modules/oci/oci-module";
-import type {OciCatalogTag, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
+import type {OciCatalogTag, OciManifestMetadata, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 import type {PackRatModule} from "@/core/packrat-module";
 import type {
@@ -65,30 +65,50 @@ export class OciHttpModule implements HttpModule {
     // summarize the OCI registry and each OCI repository's latest tag or manifest for the root overview page.
     async browserOverview(entityManager: EntityManager): Promise<ModuleOverview> {
         const catalog: OciRepositoryDetails[] = await this.ociModule.ociRepository.catalog(entityManager);
-        const packages: ModuleOverviewPackage[] = catalog.map((repository) => {
-            const tagsByRecency: OciCatalogTag[] = repository.tags
-                .slice()
-                .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime() || left.name.localeCompare(right.name));
-            const latestTag: OciCatalogTag | undefined = tagsByRecency[0];
-            const latestManifest: OciManifestEntity | undefined = repository.manifests[repository.manifests.length - 1];
-            const chosenManifest: OciManifestEntity | undefined = latestTag?.manifest ?? latestManifest;
-            const annotations: Record<string, string> = chosenManifest?.annotations() ?? {};
-            const description: string | null = annotations["org.opencontainers.image.description"] || null;
-            const publishedAt: Date = latestTag?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
-            const versionText: string = latestTag?.name ?? (latestManifest ? `${latestManifest.digest.slice(0, 16)}…` : "untagged");
-            const item: ModuleOverviewPackage = {
-                moduleName: OciModule.mount.moduleName,
-                mountLabel: `oci/${OciModule.mount.repositoryName}`,
-                name: repository.repositoryName,
-                version: versionText,
-                summary: description,
-                url: `/oci-ui/repository/${encodeURIComponent(repository.repositoryName)}`,
-                publishedAt,
-                publishedBy: null,
-                commitSha: chosenManifest?.digest ?? null,
-            };
-            return item;
-        });
+        const packages: ModuleOverviewPackage[] = await Promise.all(
+            catalog.map(async (repository): Promise<ModuleOverviewPackage> => {
+                const tagsByRecency: OciCatalogTag[] = repository.tags
+                    .slice()
+                    .sort((left, right) =>
+                        right.updatedAt.getTime() - left.updatedAt.getTime() || left.name.localeCompare(right.name),
+                    );
+                const latestTag: OciCatalogTag | undefined = tagsByRecency[0];
+                const latestManifest: OciManifestEntity | undefined =
+                    repository.manifests[repository.manifests.length - 1];
+                const chosenManifest: OciManifestEntity | undefined = latestTag?.manifest ?? latestManifest;
+                let description: string | null = null;
+                let commitOrDigest: string | null = chosenManifest?.digest ?? null;
+                let provenanceSource: OciManifestMetadata["source"] | null = null;
+                if (chosenManifest !== undefined) {
+                    const metadata: OciManifestMetadata =
+                        await this.ociModule.ociRepository.manifestMetadata(chosenManifest);
+                    description = metadata.description;
+                    commitOrDigest = metadata.source.githubCommit ?? chosenManifest.digest;
+                    provenanceSource = metadata.source;
+                }
+                const publishedAt: Date = latestTag?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
+                let versionText: string = "untagged";
+                if (latestTag !== undefined) {
+                    versionText = latestTag.name;
+                }
+                else if (latestManifest !== undefined) {
+                    versionText = `${latestManifest.digest.slice(0, 16)}…`;
+                }
+                const item: ModuleOverviewPackage = {
+                    moduleName: OciModule.mount.moduleName,
+                    mountLabel: `oci/${OciModule.mount.repositoryName}`,
+                    name: repository.repositoryName,
+                    version: versionText,
+                    summary: description,
+                    url: `/oci-ui/repository/${encodeURIComponent(repository.repositoryName)}`,
+                    publishedAt,
+                    publishedBy: null,
+                    commitSha: commitOrDigest,
+                    source: provenanceSource,
+                };
+                return item;
+            }),
+        );
         const result: ModuleOverview = {
             repositories: [
                 {

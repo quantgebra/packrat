@@ -14,7 +14,7 @@
     </div>
 </div>
 
-{{#error}}<p class="package-error">{{.}}</p>{{/error}}
+{{#error}}<p class="error">{{.}}</p>{{/error}}
 
 {{#newKey}}
 <div class="minted-banner">
@@ -45,11 +45,14 @@
 </div>
 {{/newKey}}
 
-<div class="section-head">
-    <h2>Your keys</h2>
-</div>
-<div class="table-wrap">
-    <table>
+<div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Your keys</h2>
+            <p>Personal credentials scoped to your identity (use a read-only ceiling for workstations and MCP clients).</p>
+        </div>
+    </div>
+    <table class="data-table">
         <thead>
             <tr>
                 <th>Name</th>
@@ -77,12 +80,12 @@
                     {{^canPublish}}<span class="muted">read / download only (no publish roles)</span>{{/canPublish}}
                 {{/isReadOnly}}
             </td>
-            <td>{{#created}}<time data-local datetime="{{iso}}">{{display}}</time>{{/created}}</td>
-            <td>
+            <td class="mono-small nowrap-cell">{{#created}}<time data-local datetime="{{iso}}">{{display}}</time>{{/created}}</td>
+            <td class="mono-small nowrap-cell">
                 {{#expires}}<time data-local datetime="{{iso}}">{{display}}</time>{{/expires}}{{^expires}}<span class="muted">never</span>{{/expires}}
                 {{#isExpired}}<span class="badge failure">expired</span>{{/isExpired}}
             </td>
-            <td>{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
+            <td class="mono-small nowrap-cell">{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
             <td class="cell-right">
                 <a class="button small" href="/account/keys/{{id}}">Permissions</a>
                 <form method="post" action="/account/keys/{{id}}/revoke" class="inline">
@@ -100,40 +103,38 @@
 </div>
 
 {{#isAdministrator}}
-<div class="section-head">
-    <h2>Every key</h2>
-    <a class="button small" href="/admin/users/service-accounts/new">+ New service account</a>
-</div>
-
-<div class="filter-bar" data-filter-table="all-api-keys-table">
-    <label class="filter-grow">Search
-        <input type="search" data-filter-query placeholder="Key name, prefix, or owner...">
-    </label>
-    <label>Owner kind
-        <select data-filter-attr="ownerKind">
-            <option value="">all owners</option>
-            <option value="personal">personal</option>
-            <option value="service">service accounts</option>
-        </select>
-    </label>
-    <label>Access
-        <select data-filter-attr="publishAccess">
-            <option value="">any access</option>
-            <option value="publish">can publish</option>
-            <option value="readonly">read-only</option>
-        </select>
-    </label>
-    <label>Status
-        <select data-filter-attr="status">
-            <option value="">any</option>
-            <option value="active">active</option>
-            <option value="expired">expired</option>
-        </select>
-    </label>
-</div>
-
-<div class="table-wrap">
-    <table id="all-api-keys-table">
+<div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Every key</h2>
+            <p>Inventory of all personal and CI service-account API keys across this server.</p>
+        </div>
+        <a class="button small" href="/admin/users/service-accounts/new">+ New service account</a>
+    </div>
+    <div class="table-toolbar" data-filter-table="all-api-keys-table">
+        <div class="table-toolbar-search">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+            <input type="search" data-filter-query placeholder="Filter key name, prefix, or owner..." aria-label="Search API keys">
+        </div>
+        <div class="table-toolbar-controls">
+            <select data-filter-attr="ownerKind" aria-label="Owner kind">
+                <option value="">All owners</option>
+                <option value="personal">Personal</option>
+                <option value="service">Service accounts</option>
+            </select>
+            <select data-filter-attr="publishAccess" aria-label="Publish access">
+                <option value="">Any access</option>
+                <option value="publish">Can publish</option>
+                <option value="readonly">Read-only</option>
+            </select>
+            <select data-filter-attr="status" aria-label="Key status">
+                <option value="">Any status</option>
+                <option value="active">Active</option>
+                <option value="expired">Expired</option>
+            </select>
+        </div>
+    </div>
+    <table id="all-api-keys-table" class="data-table">
         <thead>
             <tr>
                 <th>Name</th>
@@ -151,7 +152,7 @@
         <tr data-owner-kind="{{ownerKindAttr}}" data-publish-access="{{publishAccessAttr}}" data-status="{{statusAttr}}">
             <td><a href="/account/keys/{{id}}"><strong>{{name}}</strong></a></td>
             <td>
-                {{ownerName}} <span class="muted">{{ownerUsername}}</span>
+                {{ownerName}} <span class="muted mono-small">{{ownerUsername}}</span>
                 {{#isOwnerServiceAccount}}<span class="badge tag">service account</span>{{/isOwnerServiceAccount}}
             </td>
             <td><code>{{prefix}}&hellip;</code></td>
@@ -166,12 +167,12 @@
                     {{^canPublish}}<span class="muted">read / download only (no publish roles)</span>{{/canPublish}}
                 {{/isReadOnly}}
             </td>
-            <td>{{#created}}<time data-local datetime="{{iso}}">{{display}}</time>{{/created}}</td>
-            <td>
+            <td class="mono-small nowrap-cell">{{#created}}<time data-local datetime="{{iso}}">{{display}}</time>{{/created}}</td>
+            <td class="mono-small nowrap-cell">
                 {{#expires}}<time data-local datetime="{{iso}}">{{display}}</time>{{/expires}}{{^expires}}<span class="muted">never</span>{{/expires}}
                 {{#isExpired}}<span class="badge failure">expired</span>{{/isExpired}}
             </td>
-            <td>{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
+            <td class="mono-small nowrap-cell">{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
             <td class="cell-right">
                 <a class="button small" href="/account/keys/{{id}}">Permissions</a>
                 <form method="post" action="/account/keys/{{id}}/revoke" class="inline">

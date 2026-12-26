@@ -1,4 +1,4 @@
-<div class="page-head" style="margin-bottom:6px;">
+<div class="page-head">
     <div>
         <h1>
             <span class="mono">{{name}}</span>
@@ -7,6 +7,7 @@
             {{#isPrerelease}}<span class="badge">Preview</span>{{/isPrerelease}}
             {{#isWithdrawn}}<span class="badge badge-snapshot">Withdrawn</span>{{/isWithdrawn}}
             <span class="badge tag">Python {{requiresPython}}</span>
+            {{#license}}<span class="badge purple">{{license}}</span>{{/license}}
         </h1>
         {{#summary}}<p class="subtitle">{{summary}}</p>{{/summary}}
     </div>
@@ -21,14 +22,38 @@
 </div>
 
 <div class="provenance-bar">
-    <span>Published <strong>{{published}}</strong> by <strong>{{uploadedBy}}</strong></span>
-    {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
-    {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
-    {{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-    {{#provenance.buildUrl}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span>{{/provenance.buildUrl}}
-    <span>Python <strong>{{requiresPython}}</strong></span>
-    {{#license}}<span>License <strong>{{license}}</strong></span>{{/license}}
-    <span>Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    {{#provenance.repoUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.repoUrl}}
+    {{#provenance.commitUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a></span>
+    </div>
+    {{/provenance.commitUrl}}
+    {{^provenance.commitUrl}}{{#provenance.commitSha}}
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value"><code>{{provenance.shortCommitSha}}</code></span>
+    </div>
+    {{/provenance.commitSha}}{{/provenance.commitUrl}}
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Published</span>
+        <span class="prov-value"><span class="mono-small">{{published}}</span> &middot; <code>{{uploadedBy}}</code></span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value">Downloads <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    </div>
 </div>
 
 {{#areAllWithdrawn}}
@@ -42,7 +67,7 @@
 
 <div class="install-box">
     <div class="install-box-main">
-        <div class="install-box-caption">Install {{version}} &mdash; /pypi/main/simple/</div>
+        <div class="install-box-caption"><span>Install {{version}} &mdash; <code>/pypi/main/simple/</code></span></div>
         <pre id="pypi-install">{{install}}</pre>
     </div>
     <button class="install-copy-btn" type="button" data-copy="pypi-install">Copy</button>
@@ -67,7 +92,7 @@
                         <thead>
                             <tr>
                                 <th>Distribution File</th>
-                                <th>Size</th>
+                                <th class="cell-right">Size</th>
                                 <th>SHA-256</th>
                                 <th class="cell-right">Downloads</th>
                             </tr>
@@ -79,7 +104,7 @@
                                     <a class="pkg-link" href="{{url}}">{{name}}</a>
                                     <div class="pkg-summary-line">Python {{requiresPython}} &middot; uploaded {{uploadedDate}} by {{uploadedBy}}</div>
                                 </td>
-                                <td class="mono-small nowrap-cell">{{sizeText}}</td>
+                                <td class="cell-right mono-small nowrap-cell">{{sizeText}}</td>
                                 <td class="nowrap-cell">
                                     <span class="inline-flex-cell"><code title="{{sha256}}">{{shortSha256}}</code> <button class="button small" type="button" data-copy-text="{{sha256}}">Copy</button></span>
                                 </td>
@@ -106,12 +131,12 @@
             <div class="tab-panel tab-versions">
                 <div class="table-wrap">
                     <table class="versions-table">
-                        <thead><tr><th>Version</th><th>Downloads</th><th></th><th>Published</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Version</th><th class="cell-right">Downloads</th><th>Distribution</th><th>Published</th><th>Status</th></tr></thead>
                         <tbody>
                             {{#versions}}
                             <tr{{#isCurrent}} class="current"{{/isCurrent}}>
                                 <td><a href="{{url}}"><strong>{{version}}</strong></a>{{#isLatest}} <span class="badge success">latest</span>{{/isLatest}}</td>
-                                <td class="mono-small">{{downloadCount}}</td>
+                                <td class="cell-right mono-small">{{downloadCount}}</td>
                                 <td class="dl-cell"><div class="dl-bar"><div style="width: {{barWidth}}%;"></div></div></td>
                                 <td class="mono-small">{{published}}</td>
                                 <td>{{#isWithdrawn}}<span class="badge badge-snapshot">Withdrawn</span>{{/isWithdrawn}}{{^isWithdrawn}}{{#isPrerelease}}<span class="badge">Preview</span>{{/isPrerelease}}{{^isPrerelease}}<span class="badge success">Stable</span>{{/isPrerelease}}{{/isWithdrawn}}</td>
@@ -137,22 +162,24 @@
             {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
             {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
             {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
-            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}}</a></span></div>{{/provenance.buildUrl}}
+            {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
             <div class="rail-row"><span class="rail-label">Client setup</span><span class="kv-val"><a href="/pypi-ui/how-to-use">Twine &amp; pip guide &rarr;</a></span></div>
         </div>
         {{#hasWithdrawForms}}
         <details class="danger-disclosure">
             <summary>Withdraw a version</summary>
-            <p class="package-muted" style="margin:8px 0 10px;">Withdrawn files stay downloadable by exact pin, while pip avoids selecting them by default.</p>
-            {{#withdrawForms}}
-            <form method="post" action="{{action}}" class="package-withdraw">
-                <input type="hidden" name="_csrf" value="{{csrfToken}}">
-                <label class="form-field">Reason for withdrawing {{version}}
-                    <input name="reason" required maxlength="500" placeholder="Explain why this version should not be installed">
-                </label>
-                <button class="button small danger" type="submit">Withdraw {{version}}</button>
-            </form>
-            {{/withdrawForms}}
+            <div class="danger-disclosure-body">
+                <p class="package-muted" style="margin:0 0 10px;">Withdrawn files stay downloadable by exact pin, while pip avoids selecting them by default.</p>
+                {{#withdrawForms}}
+                <form method="post" action="{{action}}" class="package-withdraw">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <label class="form-field">Reason for withdrawing {{version}}
+                        <input name="reason" required maxlength="500" placeholder="Explain why this version should not be installed">
+                    </label>
+                    <button class="button small danger" type="submit">Withdraw {{version}}</button>
+                </form>
+                {{/withdrawForms}}
+            </div>
         </details>
         {{/hasWithdrawForms}}
     </aside>

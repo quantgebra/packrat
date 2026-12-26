@@ -1,6 +1,9 @@
 <div class="page-head">
     <div>
-        <h1>Python packages</h1>
+        <h1>
+            <span>Python packages</span>
+            <span class="badge cyan">/pypi/main/simple/</span>
+        </h1>
         <p class="subtitle">Private wheels and source distributions served over the PEP 503 simple index.</p>
     </div>
     <div class="page-actions">
@@ -24,7 +27,7 @@
         <div class="setup-drawer-body">
             <div class="install-box" style="margin-bottom:0;">
                 <div class="install-box-main">
-                    <div class="install-box-caption">pip install with private index</div>
+                    <div class="install-box-caption"><span>pip install with private index</span></div>
                     <pre id="pypi-index-setup">{{pipSetupSnippet}}</pre>
                 </div>
                 <button class="install-copy-btn" type="button" data-copy="pypi-index-setup">Copy</button>
@@ -33,24 +36,23 @@
     </details>
 </div>
 
-<div class="list-toolbar">
-    <form class="toolbar-search" method="get" action="/pypi-ui">
-        <input id="package-search" name="q" type="search" value="{{query}}" placeholder="Filter Python package name or summary..." aria-label="Find a package">
-        <button class="button primary" type="submit">Search</button>
-        {{#hasQuery}}<a class="button" href="/pypi-ui">Clear</a>{{/hasQuery}}
-    </form>
-    <div class="toolbar-meta">
-        <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
-        <div class="segmented" aria-label="Sort packages">
-            {{#sortOptions}}
-            <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
-            {{/sortOptions}}
+<div class="table-surface">
+    <div class="table-toolbar">
+        <form class="toolbar-search" method="get" action="/pypi-ui">
+            <input id="package-search" name="q" type="search" value="{{query}}" placeholder="Filter Python package name or summary..." aria-label="Find a package">
+            <button class="button small primary" type="submit">Search</button>
+            {{#hasQuery}}<a class="button small" href="/pypi-ui">Clear</a>{{/hasQuery}}
+        </form>
+        <div class="toolbar-meta">
+            <span><strong>{{packageCount}}</strong> {{packageWord}}</span>
+            <div class="segmented" aria-label="Sort packages">
+                {{#sortOptions}}
+                <a href="{{url}}"{{#isActive}} class="active"{{/isActive}}>{{label}}</a>
+                {{/sortOptions}}
+            </div>
         </div>
     </div>
-</div>
-
-{{#packages.length}}
-<div class="table-surface">
+    {{#packages.length}}
     <table class="data-table">
         <thead>
             <tr>
@@ -80,8 +82,10 @@
             {{/packages}}
         </tbody>
     </table>
+    {{/packages.length}}
+    {{^packages.length}}
+    <div class="panel-body">
+        <p class="muted" style="margin:0;">No packages found. Publish a wheel or source archive with Twine to get started.</p>
+    </div>
+    {{/packages.length}}
 </div>
-{{/packages.length}}
-{{^packages.length}}
-<p class="package-empty">No packages found. Publish a wheel or source archive with Twine to get started.</p>
-{{/packages.length}}

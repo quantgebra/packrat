@@ -1,35 +1,42 @@
 <div class="page-head">
     <div>
-        <h1>Overview</h1>
-        <p class="subtitle">{{totalPackages}} published {{packageWord}} across {{repositoryCount}} active {{repositoryWord}}.</p>
+        <h1>
+            <span>Registry Overview</span>
+            {{#hasRepositories}}<span class="badge success">All {{repositoryCount}} {{repositoryWord}} active</span>{{/hasRepositories}}
+        </h1>
+        <p class="subtitle">
+            Unified package catalog, native client endpoints, and CI build provenance across {{moduleCount}} enabled {{moduleWord}}.
+        </p>
     </div>
     <div class="page-actions">
-        {{#isAdmin}}<a class="button" href="/admin/users">Users &amp; service accounts</a>{{/isAdmin}}
-        <a class="button primary" href="/account/keys">API keys</a>
+        {{#isAdmin}}<a class="button" href="/admin/roles">Roles &amp; permissions</a>{{/isAdmin}}
+        <a class="button" href="/account/keys">API keys</a>
+        <a class="button primary" href="/llm-tools">Connect MCP &amp; skills</a>
     </div>
 </div>
 
+{{#hasQuery}}
 <form class="overview-search-bar" method="get" action="/">
-    <input type="search" name="q" value="{{query}}" placeholder="Search coordinates, package names, OCI repositories, or descriptions across all modules...">
+    <input type="search" name="q" value="{{query}}" placeholder="Search coordinates, package names, OCI repositories, commit SHAs, or descriptions...">
     <button class="button primary" type="submit">Search packages</button>
-    {{#hasQuery}}<a class="button" href="/">Clear</a>{{/hasQuery}}
+    <a class="button" href="/">Clear</a>
 </form>
 
-{{#hasQuery}}
-<div class="section-bar">
-    <h2>Search results for &ldquo;{{query}}&rdquo;</h2>
-    <span class="package-muted">{{matchCount}} matching {{matchWord}}</span>
-</div>
 {{#hasMatches}}
 <div class="table-surface">
+    <div class="table-card-header">
+        <div>
+            <h2>Search results for &ldquo;{{query}}&rdquo;</h2>
+            <p>{{matchCount}} matching {{matchWord}} across enabled repositories.</p>
+        </div>
+    </div>
     <table class="data-table">
         <thead>
             <tr>
-                <th>Package</th>
-                <th>Repository</th>
+                <th>Package &amp; Build Provenance</th>
+                <th>Format</th>
                 <th>Latest</th>
-                <th>Updated</th>
-                <th>Provenance</th>
+                <th class="cell-right">Updated</th>
             </tr>
         </thead>
         <tbody>
@@ -38,11 +45,21 @@
                 <td>
                     <a class="pkg-link" href="{{url}}">{{name}}</a>
                     {{#summary}}<div class="pkg-summary-line">{{summary}}</div>{{/summary}}
+                    {{#provenance.hasProvenance}}
+                    <div class="pkg-summary-line">
+                        {{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}
+                        {{#provenance.commitUrl}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+                        {{^provenance.commitUrl}}{{#shortCommit}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}<span>Commit <code>{{shortCommit}}</code></span>{{/shortCommit}}{{/provenance.commitUrl}}
+                        {{#provenance.buildUrl}}<span>&middot;</span><span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
+                    </div>
+                    {{/provenance.hasProvenance}}
+                    {{^provenance.hasProvenance}}
+                    {{#publishedBy}}<div class="pkg-summary-line">Published by <code>{{publishedBy}}</code></div>{{/publishedBy}}
+                    {{/provenance.hasProvenance}}
                 </td>
-                <td class="nowrap-cell"><span class="badge tag">{{mountLabel}}</span></td>
+                <td class="nowrap-cell"><span class="badge cyan">{{mountLabel}}</span></td>
                 <td class="nowrap-cell"><span class="badge">{{version}}</span></td>
-                <td class="mono-small nowrap-cell">{{publishedDate}}</td>
-                <td class="mono-small">{{#shortCommit}}<code>{{shortCommit}}</code>{{/shortCommit}}{{#hasCommitAndActor}} &middot; {{/hasCommitAndActor}}{{#publishedBy}}{{publishedBy}}{{/publishedBy}}</td>
+                <td class="cell-right mono-small">{{publishedDate}}</td>
             </tr>
             {{/matches}}
         </tbody>
@@ -55,32 +72,55 @@
 {{/hasQuery}}
 
 {{^hasQuery}}
+<div class="kpi-grid">
+    <div class="kpi-tile">
+        <span class="kpi-label">Active Repository Mounts</span>
+        <span class="kpi-number">{{repositoryCount}}</span>
+        <span class="kpi-foot">{{moduleCount}} enabled {{moduleWord}} ready for native clients</span>
+    </div>
+    <div class="kpi-tile">
+        <span class="kpi-label">Published Packages</span>
+        <span class="kpi-number">{{totalPackages}}</span>
+        <span class="kpi-foot">Content-addressed SHA-256 blobs across {{repositoryCount}} {{repositoryWord}}</span>
+    </div>
+    <div class="kpi-tile">
+        <span class="kpi-label">Recorded Pulls &amp; Downloads</span>
+        <span class="kpi-number">{{totalDownloads}}</span>
+        <span class="kpi-foot">Non-blocking counters decoupled from audit log</span>
+    </div>
+    <div class="kpi-tile">
+        <span class="kpi-label">Verified Build Provenance</span>
+        <span class="kpi-number">{{provenanceCoverage}}</span>
+        <span class="kpi-foot">{{provenanceFoot}}</span>
+    </div>
+</div>
+
 <div class="overview-columns">
     <section>
-        <div class="section-bar">
-            <h2>Active Repositories &amp; Endpoints</h2>
-            <span class="package-muted">{{repositoryCount}} {{repositoryWord}}</span>
-        </div>
         {{#hasRepositories}}
         <div class="table-surface">
+            <div class="table-card-header">
+                <div>
+                    <h2>Active Repositories &amp; Endpoints</h2>
+                    <p>Point unmodified native clients directly at these mount URLs.</p>
+                </div>
+            </div>
             <table class="data-table">
                 <thead>
                     <tr>
                         <th>Repository</th>
                         <th>Client Endpoint</th>
                         <th class="cell-right">Pkgs</th>
-                        <th></th>
                     </tr>
                 </thead>
                 <tbody>
                     {{#repositories}}
                     <tr>
-                        <td><a href="{{browseUrl}}"><strong>{{label}}</strong></a></td>
-                        <td><code>{{endpointPath}}</code></td>
-                        <td class="cell-right mono-small">{{packageCount}}</td>
-                        <td class="cell-right">
-                            <button class="button small" type="button" data-copy-text="{{fullEndpointUrl}}">Copy URL</button>
+                        <td class="nowrap-cell"><a href="{{browseUrl}}"><strong>{{label}}</strong></a></td>
+                        <td>
+                            <button class="badge tag" type="button" data-copy-text="{{fullEndpointUrl}}" title="Copy {{fullEndpointUrl}}">{{endpointPath}} &#9112;</button>
                         </td>
+                        <td class="cell-right mono-small">{{packageCount}}</td>
                     </tr>
                     {{/repositories}}
                 </tbody>
@@ -93,31 +133,51 @@
     </section>
 
     <section>
-        <div class="section-bar">
-            <h2>Recently Published</h2>
-            {{#isAdmin}}<a href="/monitoring" class="mono-small">Audit log &rarr;</a>{{/isAdmin}}
-        </div>
         {{#hasRecentPackages}}
         <div class="table-surface">
-            <table class="data-table">
+            <div class="table-card-header">
+                <div>
+                    <h2>Recently Published</h2>
+                    <p>Latest versions and CI build provenance across enabled registries.</p>
+                </div>
+                {{#isAdmin}}<a href="/monitoring" class="mono-small">Audit log &rarr;</a>{{/isAdmin}}
+            </div>
+            <div class="table-toolbar" data-filter-table="overview-recent-table">
+                <div class="table-toolbar-search">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
+                    <input type="search" data-filter-query placeholder="Filter by package, commit, or format..." aria-label="Filter recent packages">
+                </div>
+                <div class="filter-chips">
+                    <button type="button" class="filter-chip active" data-filter-chip="module" data-filter-val="">All</button>
+                    {{#moduleChips}}
+                    <button type="button" class="filter-chip" data-filter-chip="module" data-filter-val="{{moduleName}}">{{label}}</button>
+                    {{/moduleChips}}
+                </div>
+            </div>
+            <table class="data-table" id="overview-recent-table">
                 <thead>
                     <tr>
-                        <th>Package</th>
-                        <th>Version</th>
+                        <th>Package &amp; Build Provenance</th>
+                        <th>Format</th>
+                        <th>Latest</th>
                         <th class="cell-right">Published</th>
                     </tr>
                 </thead>
                 <tbody>
                     {{#recentPackages}}
-                    <tr>
+                    <tr data-module="{{moduleName}}">
                         <td>
                             <a class="pkg-link" href="{{url}}">{{name}}</a>
+                            {{#summary}}<div class="pkg-summary-line">{{summary}}</div>{{/summary}}
                             <div class="pkg-summary-line">
-                                <span class="badge tag">{{mountLabel}}</span>
-                                {{#shortCommit}} &middot; commit <code>{{shortCommit}}</code>{{/shortCommit}}
-                                {{#publishedBy}} &middot; by <code>{{publishedBy}}</code>{{/publishedBy}}
+                                {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}
+                                {{^provenance.commitUrl}}{{#shortCommit}}<span>Commit <code>{{shortCommit}}</code></span>{{/shortCommit}}{{/provenance.commitUrl}}
+                                {{#provenance.buildUrl}}{{#shortCommit}}<span>&middot;</span>{{/shortCommit}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
+                                {{^provenance.buildUrl}}{{#provenance.repoUrl}}{{#shortCommit}}<span>&middot;</span>{{/shortCommit}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}{{/provenance.buildUrl}}
+                                {{#publishedBy}}{{#shortCommit}}<span>&middot;</span>{{/shortCommit}}{{^shortCommit}}{{#provenance.hasProvenance}}<span>&middot;</span>{{/provenance.hasProvenance}}{{/shortCommit}}<span>by <code>{{publishedBy}}</code></span>{{/publishedBy}}
                             </div>
                         </td>
+                        <td class="nowrap-cell"><span class="badge cyan">{{mountLabel}}</span></td>
                         <td class="nowrap-cell"><span class="badge">{{version}}</span></td>
                         <td class="cell-right mono-small">{{publishedDate}}</td>
                     </tr>
@@ -127,7 +187,16 @@
         </div>
         {{/hasRecentPackages}}
         {{^hasRecentPackages}}
-        <p class="package-empty">No packages have been published yet. Select a repository on the left to view client setup and upload commands.</p>
+        <div class="table-surface">
+            <div class="table-card-header">
+                <div>
+                    <h2>Recently Published</h2>
+                </div>
+            </div>
+            <div class="panel-body">
+                <p class="muted" style="margin:0;">No packages have been published yet. Select a repository on the left to view client setup and upload commands.</p>
+            </div>
+        </div>
         {{/hasRecentPackages}}
     </section>
 </div>

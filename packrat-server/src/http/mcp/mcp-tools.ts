@@ -1401,12 +1401,14 @@ export class McpTools {
                 const versions: PackageVersionItemReport[] = [];
 
                 for (const tag of sortedTags) {
+                    const tagSource: TransactionSource =
+                        await this.packRatServer.oci.ociRepository.effectiveSource(tag.manifest);
                     versions.push({
                         version: tag.name,
                         publishedAt: tag.updatedAt.toISOString(),
                         publishedBy: null,
                         transactionId: null,
-                        source: tag.manifest.effectiveSource(),
+                        source: tagSource,
                         downloadCount: countsByVersion.get(tag.name)?.downloadCount ?? 0,
                         fileCount: 1,
                         digest: tag.manifest.digest,
@@ -1417,12 +1419,14 @@ export class McpTools {
 
                 for (const manifest of details.manifests) {
                     if (!taggedDigests.has(manifest.digest)) {
+                        const manifestSource: TransactionSource =
+                            await this.packRatServer.oci.ociRepository.effectiveSource(manifest);
                         versions.push({
                             version: manifest.digest,
                             publishedAt: manifest.createdAt.toISOString(),
                             publishedBy: null,
                             transactionId: null,
-                            source: manifest.effectiveSource(),
+                            source: manifestSource,
                             downloadCount: countsByVersion.get(manifest.digest)?.downloadCount ?? 0,
                             fileCount: 1,
                             digest: manifest.digest,
@@ -1598,6 +1602,9 @@ export class McpTools {
                 size: descriptor.size,
             }));
 
+            const effectiveSource: TransactionSource = await ociModule.ociRepository.effectiveSource(
+                loaded.manifestEntity,
+            );
             result = {
                 mountPath: mount.path,
                 moduleName: mount.moduleName,
@@ -1606,7 +1613,7 @@ export class McpTools {
                 publishedAt: loaded.manifestEntity.createdAt.toISOString(),
                 publishedBy: null,
                 transactionId: null,
-                source: loaded.manifestEntity.effectiveSource(),
+                source: effectiveSource,
                 totalDownloads: loaded.totalDownloads,
                 files: [
                     {

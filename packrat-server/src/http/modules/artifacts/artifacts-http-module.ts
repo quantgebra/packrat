@@ -86,6 +86,7 @@ export class ArtifactsHttpModule implements HttpModule {
                     publishedAt: latest.publishedAt,
                     publishedBy: latest.publishedBy || null,
                     commitSha: latest.source.githubCommit ?? null,
+                    source: latest.source,
                 });
             }
         }

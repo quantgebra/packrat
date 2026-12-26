@@ -1,8 +1,11 @@
 // the OCI registry's domain operations: content-addressed blobs, resumable uploads, immutable manifests and mutable tags.
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import * as z from "zod";
 import type {EntityManager} from "@mikro-orm/sql";
 import {BlobStore} from "@/core/storage/blobs/blob-store";
+import {GitHubTraceability} from "@/core/transactions/github-traceability";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import {OciDigest} from "@/modules/oci/oci-digest";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciManifest} from "@/modules/oci/oci-manifest";
@@ -37,6 +40,24 @@ export type OciRepositoryDetails = {
 };
 
 // =====================================================================================================================
+// resolved display description and provenance for an OCI manifest, falling back to Docker/OCI image config Labels.
+export type OciManifestMetadata = {
+    description: string | null;
+    source: TransactionSource;
+};
+
+// =====================================================================================================================
+// loose schema extracting Labels from an OCI or Docker v2 image configuration JSON blob.
+const ImageConfigLabelsSchema = z.looseObject({
+    config: z.looseObject({
+        Labels: z.record(z.string(), z.unknown()).nullable().optional(),
+    }).nullable().optional(),
+    container_config: z.looseObject({
+        Labels: z.record(z.string(), z.unknown()).nullable().optional(),
+    }).nullable().optional(),
+});
+
+// =====================================================================================================================
 export class OciRepository {
 
     // =================================================================================================================
@@ -44,6 +65,24 @@ export class OciRepository {
     // =================================================================================================================
     private static readonly REPOSITORY_NAME_REGEXP: RegExp =
         /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*)*$/;
+
+    // maximum size of an image config JSON blob inspected for fallback org.opencontainers.image.* Labels.
+    private static readonly MAXIMUM_CONFIG_BLOB_BYTES: number = 1024 * 1024;
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // copy string-valued entries from an optional Docker/OCI config Labels map into target.
+    private static copyStringLabels(
+        source: Record<string, unknown> | null | undefined,
+        target: Record<string, string>,
+    ): void {
+        if (source !== null && source !== undefined) {
+            for (const [key, value] of Object.entries(source)) {
+                if (typeof value === "string" && value.length > 0) {
+                    target[key] = value;
+                }
+            }
+        }
+    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // check the distribution specification's repository-name grammar before using a name in a route or record.
@@ -351,6 +390,123 @@ export class OciRepository {
                 tags: catalogTags,
                 manifests: manifestsByRepository.get(name) ?? [],
             });
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // resolves display description and build provenance for a manifest, preferring explicit provenance and manifest
+    // annotations and falling back to org.opencontainers.image.* labels in the image config JSON blob (including the
+    // primary child manifest of an OCI image index).
+    async manifestMetadata(manifestEntity: OciManifestEntity): Promise<OciManifestMetadata> {
+        const directAnnotations: Record<string, string> = manifestEntity.annotations();
+        let description: string | null = directAnnotations["org.opencontainers.image.description"] || null;
+        let source: TransactionSource = manifestEntity.effectiveSource();
+        const hasRepoAndCommit: boolean = Boolean(source.githubRepo && source.githubCommit);
+        const hasDescription: boolean = description !== null;
+
+        if (!(hasRepoAndCommit && hasDescription)) {
+            const configLabels: Record<string, string> = await this.readImageConfigLabels(manifestEntity);
+            if (description === null) {
+                description = configLabels["org.opencontainers.image.description"] || null;
+            }
+            const labelFallback: GitHubTraceability = GitHubTraceability.fromOptionalValues(
+                configLabels["org.opencontainers.image.revision"],
+                configLabels["org.opencontainers.image.source"],
+            );
+            const mergedCommit: string | undefined = source.githubCommit ?? labelFallback.githubCommit;
+            const mergedRepo: string | undefined = source.githubRepo ?? labelFallback.githubRepo;
+            source = {
+                ...(mergedCommit !== undefined ? {githubCommit: mergedCommit} : {}),
+                ...(mergedRepo !== undefined ? {githubRepo: mergedRepo} : {}),
+                ...(source.buildUrl !== undefined ? {buildUrl: source.buildUrl} : {}),
+                ...(source.buildLabel !== undefined ? {buildLabel: source.buildLabel} : {}),
+            };
+        }
+
+        const result: OciManifestMetadata = {
+            description,
+            source,
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // resolves build provenance for a manifest, including config-blob org.opencontainers.image.* label fallback.
+    async effectiveSource(manifestEntity: OciManifestEntity): Promise<TransactionSource> {
+        const metadata: OciManifestMetadata = await this.manifestMetadata(manifestEntity);
+        const result: TransactionSource = metadata.source;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // reads fallback labels from a manifest's config JSON blob (or an OCI image index's primary child manifest),
+    // returning an empty map when the manifest is not a container image or its config blob is unavailable.
+    private async readImageConfigLabels(manifestEntity: OciManifestEntity): Promise<Record<string, string>> {
+        let result: Record<string, string> = {};
+        try {
+            const manifestDigest: OciDigest = OciDigest.parse(manifestEntity.digest);
+            const manifestBytes: Buffer = await this.readBlob(manifestDigest);
+            const parsedManifest: OciManifest = OciManifest.parse(manifestBytes, manifestEntity.mediaType);
+            if (parsedManifest.configDescriptor !== null) {
+                result = await this.extractConfigBlobLabels(parsedManifest.configDescriptor);
+            }
+            else if (parsedManifest.manifestDescriptors.length > 0) {
+                for (const childDescriptor of parsedManifest.manifestDescriptors) {
+                    const childLabels: Record<string, string> = await this.readChildManifestLabels(childDescriptor);
+                    if (Object.keys(childLabels).length > 0) {
+                        result = childLabels;
+                        break;
+                    }
+                }
+            }
+        }
+        catch {
+            result = {};
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // inspects one child manifest inside an OCI image index for annotations and config-blob Labels.
+    private async readChildManifestLabels(childDescriptor: OciDescriptor): Promise<Record<string, string>> {
+        let result: Record<string, string> = {};
+        try {
+            const childBytes: Buffer = await this.readBlob(childDescriptor.digest);
+            const childManifest: OciManifest = OciManifest.parse(childBytes, childDescriptor.mediaType);
+            let configLabels: Record<string, string> = {};
+            if (childManifest.configDescriptor !== null) {
+                configLabels = await this.extractConfigBlobLabels(childManifest.configDescriptor);
+            }
+            result = {
+                ...configLabels,
+                ...childManifest.annotations,
+            };
+        }
+        catch {
+            result = {};
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // parses container_config.Labels and config.Labels from a small JSON config blob.
+    private async extractConfigBlobLabels(configDescriptor: OciDescriptor): Promise<Record<string, string>> {
+        const result: Record<string, string> = {};
+        if (configDescriptor.size <= OciRepository.MAXIMUM_CONFIG_BLOB_BYTES) {
+            try {
+                const configBytes: Buffer = await this.readBlob(configDescriptor.digest);
+                const rawJson: unknown = JSON.parse(configBytes.toString("utf8"));
+                const parsed: z.ZodSafeParseResult<z.infer<typeof ImageConfigLabelsSchema>> =
+                    ImageConfigLabelsSchema.safeParse(rawJson);
+                if (parsed.success) {
+                    OciRepository.copyStringLabels(parsed.data.container_config?.Labels, result);
+                    OciRepository.copyStringLabels(parsed.data.config?.Labels, result);
+                }
+            }
+            catch {
+                // non-JSON artifact config blobs carry no Docker/OCI image Labels.
+            }
         }
         return result;
     }
