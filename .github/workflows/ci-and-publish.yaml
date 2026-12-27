@@ -89,15 +89,13 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install pnpm
-        run: npm install --global pnpm@12.14.0
+      - name: Install npm and pnpm
+        run: npm install --global npm@latest pnpm@12.14.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Publish packages to public npm
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/ci-publish-npm.mjs
 
   build-image:
