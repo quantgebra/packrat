@@ -122,4 +122,33 @@ describe("Maven package detail page", () => {
         expect(page.text).not.toContain("badge-level-");
         await browser.get("/maven/releases:prod/com/example/demo/maven-metadata.xml").expect(404);
     });
+
+    it("renders published README code blocks without double-escaping quotes while escaping raw HTML", async () => {
+        const readme: string = [
+            "# Demo Maven Guide",
+            "",
+            "```java",
+            'String endpoint = "https://packrat.example/maven";',
+            "```",
+            "",
+            '<script>alert("maven")</script>',
+        ].join("\n");
+        const transactionClient: TransactionClient = new TransactionClient(
+            main.packRatServer.entityManager,
+            main.packRatServer.transactionService,
+        );
+        await mavenTestRelease.publishMavenRelease(
+            transactionClient,
+            "1.2.0",
+            {extraFiles: new Map([["README.md", Buffer.from(readme)]])},
+        );
+        const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(main.httpServer.application);
+
+        const page: request.Response = await browser.get("/maven-ui/package/releases/com.example/demo/1.2.0").expect(200);
+
+        expect(page.text).toContain("<h1>Demo Maven Guide</h1>");
+        expect(page.text).toContain("String endpoint = &quot;https://packrat.example/maven&quot;;");
+        expect(page.text).not.toContain("&amp;quot;");
+        expect(page.text).toContain("&lt;script&gt;alert(&quot;maven&quot;)&lt;/script&gt;");
+    });
 });

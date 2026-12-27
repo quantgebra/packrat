@@ -114,7 +114,17 @@ describe("Python package HTTP", () => {
     it("renders the project page with stat chips, tabs, rail, and download counts", async () => {
         const pypiHttpFixture: PypiHttpFixture = await PypiHttpFixture.create();
         const sample: PypiTestPackage = new PypiTestPackage();
-        const metadata: string = sample.metadata("# Sample Guide\n\nSome **bold** text.").replace("Metadata-Version: 2.4", "Metadata-Version: 2.4\nLicense-Expression: MIT");
+        const readmeMarkdown: string = [
+            "# Sample Guide",
+            "",
+            "Some **bold** text.",
+            "",
+            "```python",
+            'root = ParquetRoot("/data/parquet")',
+            "codes = ['$SPX']",
+            "```",
+        ].join("\n");
+        const metadata: string = sample.metadata(readmeMarkdown).replace("Metadata-Version: 2.4", "Metadata-Version: 2.4\nLicense-Expression: MIT");
         await pypiHttpFixture.publish(sample, sample.wheel(metadata), pypiHttpFixture.uploadKey, 200);
         const route: string = `/pypi/main/files/packrat-sample/1/${sample.fileName}`;
         await request(pypiHttpFixture.server.app).get(route).auth("__token__", pypiHttpFixture.apiKey).expect(200);
@@ -135,6 +145,10 @@ describe("Python package HTTP", () => {
         expect(overview.text).toContain("versions-table");
         expect(overview.text).toContain('href="/pypi-ui/project/packrat-sample/version/1.0.0"');
         expect(overview.text).toContain('<span class="rail-label">License</span><span class="kv-val">MIT</span>');
+        expect(overview.text).toContain("ParquetRoot(&quot;/data/parquet&quot;)");
+        expect(overview.text).toContain("[&#39;$SPX&#39;]");
+        expect(overview.text).not.toContain("&amp;quot;");
+        expect(overview.text).not.toContain("&amp;#39;");
 
         const page: request.Response = await pypiHttpFixture.browser
             .get("/pypi-ui/project/packrat-sample/version/1.0.0")
@@ -146,9 +160,13 @@ describe("Python package HTTP", () => {
         expect(page.text).toContain("rail-card");
         expect(page.text).toContain('data-copy="pypi-install"');
         expect(page.text).toContain(sample.fileName);
-        // the README renders as markdown and the license expression shows in the Metadata & Provenance tab.
+        // the README renders as markdown without double-escaping quotes in code blocks, and shows the license expression.
         expect(page.text).toContain("<h1>Sample Guide</h1>");
         expect(page.text).toContain("<strong>bold</strong>");
+        expect(page.text).toContain("ParquetRoot(&quot;/data/parquet&quot;)");
+        expect(page.text).toContain("[&#39;$SPX&#39;]");
+        expect(page.text).not.toContain("&amp;quot;");
+        expect(page.text).not.toContain("&amp;#39;");
         expect(page.text).toContain('<span class="rail-label">License</span><span class="kv-val">MIT</span>');
         // the result row shows the download total, Level 2 project link, and clickable Level 3 latest version badge.
         const index: request.Response = await pypiHttpFixture.browser.get("/pypi-ui").expect(200);

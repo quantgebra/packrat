@@ -1,11 +1,10 @@
 // this fills the Python pages from the templates in views/pypi: simple file links for pip, and readable package pages
 // for people (searchable index, paginated Level 2 project versions overview, and Level 3 single release detail).
-// Templates escape every value; a package README is escaped before Markdown parsing, so it cannot inject HTML or JS.
+// Templates escape every value; PackageMarkdown renders package READMEs while escaping raw HTML and unsafe URLs.
 
-import {marked} from "marked";
 import type {PublishedVersion} from "@/core/catalog/catalog-reader";
-import {HtmlPage} from "@/http/pages/html-page";
 import type {HtmlPageBreadcrumb, HtmlPageLocation} from "@/http/pages/html-page";
+import {PackageMarkdown} from "@/http/pages/package-markdown";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
@@ -549,7 +548,7 @@ export class PypiView {
         const hasReadme: boolean = Boolean(metadata.description && metadata.description.trim().length > 0);
         let aboutHtml: string;
         if (hasReadme) {
-            aboutHtml = marked.parse(HtmlPage.escape(metadata.description!), {async: false});
+            aboutHtml = PackageMarkdown.render(metadata.description!);
         }
         else {
             aboutHtml = '<p class="package-muted">No README supplied.</p>';
@@ -623,7 +622,7 @@ export class PypiView {
         const hasReadme: boolean = Boolean(metadata.description && metadata.description.trim().length > 0);
         let aboutHtml: string;
         if (hasReadme) {
-            aboutHtml = marked.parse(HtmlPage.escape(metadata.description!), {async: false});
+            aboutHtml = PackageMarkdown.render(metadata.description!);
         }
         else {
             aboutHtml = '<p class="package-muted">No README supplied.</p>';

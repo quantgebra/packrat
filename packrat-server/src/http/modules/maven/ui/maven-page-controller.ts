@@ -6,7 +6,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {marked} from "marked";
 import * as z from "zod";
-import {HtmlPage} from "@/http/pages/html-page";
+import {PackageMarkdown} from "@/http/pages/package-markdown";
 import {GeneratedRoles} from "@/core/auth/generated-roles";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import type {RepositoryIndexEntry, RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -529,7 +529,7 @@ export class MavenPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // render the published README as the README tab; escaping before markdown parsing kills injected HTML.
+    // render the published README as the README tab while escaping raw HTML and stripping unsafe URLs.
     private async aboutHtml(entityManager: EntityManager, repositoryName: string, listing: MavenPackageListing): Promise<string | null> {
         let result: string | null = null;
         const readmeName: string | null = listing.files.find((file) => file.fileName.toLowerCase() === "readme.md")?.fileName ?? null;
@@ -537,7 +537,7 @@ export class MavenPageController {
             try {
                 const markdown: string | null = await this.mavenCatalog.readPackageFile(entityManager, repositoryName, listing.coordinates, readmeName);
                 if (markdown) {
-                    result = marked.parse(HtmlPage.escape(markdown), {async: false});
+                    result = PackageMarkdown.render(markdown);
                 }
             }
             catch {
