@@ -84,6 +84,7 @@ export class NugetHttpModule implements HttpModule {
                 version: summary.latest.manifest.version,
                 summary: summary.latest.manifest.description || null,
                 url: `/nuget-ui/package/${encodeURIComponent(summary.latest.manifest.id)}`,
+                versionUrl: `/nuget-ui/package/${encodeURIComponent(summary.latest.manifest.id)}/version/${encodeURIComponent(summary.latest.manifest.version)}`,
                 publishedAt,
                 publishedBy: summary.latest.manifest.authors || null,
                 commitSha: null,

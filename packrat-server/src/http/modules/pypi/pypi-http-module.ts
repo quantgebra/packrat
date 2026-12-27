@@ -96,6 +96,7 @@ export class PypiHttpModule implements HttpModule {
                     version: featured.version.value,
                     summary: firstFile.metadata.summary || null,
                     url: `/pypi-ui/project/${project.normalizedName}`,
+                    versionUrl: `/pypi-ui/project/${project.normalizedName}/version/${encodeURIComponent(featured.version.value)}`,
                     publishedAt,
                     publishedBy: firstFile.uploadedBy || null,
                     commitSha: null,

@@ -141,6 +141,37 @@ export class PackageBrowserPage {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // synchronize CSS-only package detail radio tabs with the URL hash (#metadata, #versions, #dependencies, etc.).
+    /** @returns {void} */
+    #wirePackageTabs() {
+        const applyHash = () => {
+            /** @type {string} */
+            const rawHash = window.location.hash.replace(/^#/, "").trim();
+            if (rawHash !== "") {
+                /** @type {string} */
+                const radioId = rawHash.startsWith("pkg-tab-") ? rawHash : `pkg-tab-${rawHash}`;
+                /** @type {HTMLElement | null} */
+                const candidate = document.getElementById(radioId);
+                if (candidate instanceof HTMLInputElement && candidate.type === "radio") {
+                    candidate.checked = true;
+                }
+            }
+        };
+        applyHash();
+        window.addEventListener("hashchange", applyHash);
+        for (const radio of document.querySelectorAll("input.tab-radio[name='pkg-tab']")) {
+            if (radio instanceof HTMLInputElement) {
+                radio.addEventListener("change", () => {
+                    if (radio.checked && radio.id.startsWith("pkg-tab-")) {
+                        const slug = radio.id.slice("pkg-tab-".length);
+                        window.history.replaceState(null, "", `#${slug}`);
+                    }
+                });
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // navigate immediately when the viewer picks another version or tag from a detail-page selector.
     /** @returns {void} */
     #wireVersionSelects() {
@@ -663,6 +694,7 @@ export class PackageBrowserPage {
         this.#wireMenuToggle();
         this.#wireSearchShortcut();
         this.#localizeTimes();
+        this.#wirePackageTabs();
         this.#wireVersionSelects();
         this.#wireTableFilters();
         this.#wireSnippetSwitchers();

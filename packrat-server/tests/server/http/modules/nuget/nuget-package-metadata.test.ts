@@ -75,12 +75,19 @@ describe("NuGet publication metadata", () => {
         ]);
 
         const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(app);
-        const page: request.Response = await browser.get("/nuget-ui/package/Demo.Rich").expect(200);
+        const overview: request.Response = await browser.get("/nuget-ui/package/Demo.Rich").expect(200);
+        expect(overview.text).toContain("versions-table");
+        expect(overview.text).toContain('href="/nuget-ui/package/Demo.Rich/version/1.0.0"');
+        expect(overview.text).toContain("MIT");
+        expect(overview.text).toContain('href="https://example.com/demo"');
+
+        const page: request.Response = await browser.get("/nuget-ui/package/Demo.Rich/version/1.0.0").expect(200);
         expect(page.text).toContain("net8.0");
         expect(page.text).toContain("Newtonsoft.Json");
         expect(page.text).toContain("13.0.3");
         expect(page.text).toContain("MIT");
         expect(page.text).toContain('href="https://example.com/demo"');
+        expect(page.text).not.toContain("versions-table");
     }, TEST_TIMEOUT_MS);
 
     it("reads the license URL when the Nuspec has no license element", async () => {

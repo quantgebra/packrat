@@ -1,0 +1,168 @@
+<div class="page-head">
+    <div>
+        <h1>
+            <span class="mono">{{coordinate}}</span>
+            <span class="badge cyan">/maven/{{repositoryName}}</span>
+            {{#licenseText}}<span class="badge purple">{{licenseText}}</span>{{/licenseText}}
+        </h1>
+        {{#summary}}<p class="subtitle">{{summary}}</p>{{/summary}}
+    </div>
+    <div class="page-actions">
+        <a class="button primary" href="{{latestVersionUrl}}">Inspect {{latestVersion}} &rarr;</a>
+    </div>
+</div>
+
+<div class="provenance-bar">
+    <div class="prov-cell">
+        <span class="prov-label">Latest Release</span>
+        <span class="prov-value"><a href="{{latestVersionUrl}}" class="mono-small">{{latestVersion}}</a></span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value">
+            {{#provenance.repoUrl}}<a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a>{{/provenance.repoUrl}}
+            {{^provenance.repoUrl}}{{#scmUrl}}<a href="{{scmUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{scmUrl}} &#8599;</a>{{/scmUrl}}{{^scmUrl}}{{#projectUrl}}<a href="{{projectUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{projectUrl}} &#8599;</a>{{/projectUrl}}{{^projectUrl}}<span class="muted">&mdash;</span>{{/projectUrl}}{{/scmUrl}}{{/provenance.repoUrl}}
+        </span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Latest Commit</span>
+        <span class="prov-value">
+            {{#provenance.commitUrl}}<a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<code>{{provenance.shortCommitSha}}</code>{{/provenance.commitSha}}{{^provenance.commitSha}}<span class="muted">&mdash;</span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+        </span>
+    </div>
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value"><strong>{{versionCount}}</strong> {{versionWord}} &middot; <strong>{{totalDownloads}}</strong> downloads</span>
+    </div>
+</div>
+
+{{#notice}}<p class="notice" role="status">{{notice}}</p>{{/notice}}
+{{#error}}<p class="package-warning" role="alert">{{error}}</p>{{/error}}
+
+<div class="install-box">
+    <div class="install-box-main">
+        <div class="install-box-caption">
+            <span>Consume latest ({{latestVersion}}) from <code>/maven/{{repositoryName}}</code></span>
+            <span class="snippet-switch-group">
+                <button type="button" class="filter-chip active" data-snippet-target="maven-pkg-install" data-snippet-value="{{dependency}}">Maven pom.xml</button>
+                <button type="button" class="filter-chip" data-snippet-target="maven-pkg-install" data-snippet-value="{{gradleDependency}}">Gradle Kotlin</button>
+            </span>
+        </div>
+        <pre id="maven-pkg-install">{{dependency}}</pre>
+    </div>
+    <button class="install-copy-btn" type="button" data-copy="maven-pkg-install">Copy</button>
+</div>
+
+<div class="pkg-tabs">
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-versions" checked>
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-metadata">
+    <div class="tabs">
+        <label for="pkg-tab-versions">Versions <span class="tab-count">{{versionCount}}</span></label>
+        <label for="pkg-tab-metadata">Metadata &amp; Provenance</label>
+    </div>
+    <div class="tab-panel tab-versions">
+        <div class="table-surface">
+            <table class="versions-table">
+                <thead>
+                    <tr>
+                        <th>Version &amp; Build Provenance</th>
+                        <th>Packaging</th>
+                        <th class="cell-right">Downloads</th>
+                        <th>Distribution</th>
+                        <th>Published</th>
+                        <th>By</th>
+                        <th class="cell-right">Inspect</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#versions}}
+                    <tr>
+                        <td>
+                            <div class="inline-flex-cell">
+                                <a href="{{url}}"><strong>{{version}}</strong></a>
+                                {{#isLatest}}<span class="badge success">latest</span>{{/isLatest}}
+                                {{#build}}<span class="badge badge-snapshot">build {{displayId}}</span>{{/build}}
+                            </div>
+                            {{#provenance.hasProvenance}}
+                            <div class="pkg-summary-line" style="margin-top:4px;">
+                                {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}{{/provenance.commitSha}}{{#provenance.buildUrl}}{{#provenance.commitSha}}<span>&middot;</span>{{/provenance.commitSha}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}{{/provenance.commitSha}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
+                            </div>
+                            {{/provenance.hasProvenance}}
+                        </td>
+                        <td><span class="badge tag">{{packaging}}</span></td>
+                        <td class="cell-right mono-small nowrap-cell">{{downloadCount}}</td>
+                        <td class="dl-cell"><div class="dl-bar"><div style="width: {{barWidth}}%;"></div></div></td>
+                        <td class="mono-small nowrap-cell">{{published}}</td>
+                        <td class="mono-small">{{createdBy}}</td>
+                        <td class="cell-right nowrap-cell"><a class="button small" href="{{url}}">Release details &rarr;</a></td>
+                    </tr>
+                    {{/versions}}
+                </tbody>
+            </table>
+            {{#pagination}}
+            <div class="table-pagination" aria-label="Package versions pagination">
+                <span class="table-pagination-info">
+                    Showing <strong>{{rangeStart}}&ndash;{{rangeEnd}}</strong> of <strong>{{totalItems}}</strong> {{itemWord}}
+                </span>
+                <div class="table-pagination-controls">
+                    {{#previousUrl}}<a class="page-btn" href="{{previousUrl}}">&larr; Prev</a>{{/previousUrl}}
+                    {{^previousUrl}}<span class="page-btn is-disabled" aria-disabled="true">&larr; Prev</span>{{/previousUrl}}
+                    {{#pages}}
+                    {{#isEllipsis}}<span class="page-ellipsis" aria-hidden="true">{{label}}</span>{{/isEllipsis}}
+                    {{^isEllipsis}}
+                    {{#isCurrent}}<span class="page-btn is-current" aria-current="page">{{label}}</span>{{/isCurrent}}
+                    {{^isCurrent}}<a class="page-btn" href="{{url}}">{{label}}</a>{{/isCurrent}}
+                    {{/isEllipsis}}
+                    {{/pages}}
+                    {{#nextUrl}}<a class="page-btn" href="{{nextUrl}}">Next &rarr;</a>{{/nextUrl}}
+                    {{^nextUrl}}<span class="page-btn is-disabled" aria-disabled="true">Next &rarr;</span>{{/nextUrl}}
+                </div>
+            </div>
+            {{/pagination}}
+        </div>
+    </div>
+    <div class="tab-panel tab-metadata">
+        <div class="rail-card metadata-card">
+            <h4>Package Metadata &amp; Latest Provenance</h4>
+            <div class="metadata-grid">
+                <div class="rail-row"><span class="rail-label">Repository</span><span class="kv-val"><code>/maven/{{repositoryName}}</code></span></div>
+                <div class="rail-row"><span class="rail-label">Group ID</span><span class="kv-val mono-small">{{groupId}}</span></div>
+                <div class="rail-row"><span class="rail-label">Artifact ID</span><span class="kv-val mono-small">{{artifactId}}</span></div>
+                <div class="rail-row"><span class="rail-label">Latest version</span><span class="kv-val"><a href="{{latestVersionUrl}}" class="mono-small">{{latestVersion}}</a></span></div>
+                <div class="rail-row"><span class="rail-label">Versions</span><span class="kv-val mono-small">{{versionCount}}</span></div>
+                <div class="rail-row"><span class="rail-label">Total downloads</span><span class="kv-val mono-small">{{totalDownloads}}</span></div>
+                {{#title}}<div class="rail-row"><span class="rail-label">POM name</span><span class="kv-val">{{title}}</span></div>{{/title}}
+                <div class="rail-row"><span class="rail-label">Packaging</span><span class="kv-val mono-small">{{packaging}}</span></div>
+                {{#licenseText}}<div class="rail-row"><span class="rail-label">License</span><span class="kv-val">{{licenseText}}</span></div>{{/licenseText}}
+                {{#projectUrl}}<div class="rail-row"><span class="rail-label">Project</span><span class="kv-val"><a href="{{projectUrl}}" target="_blank" rel="noopener noreferrer">{{projectUrl}}</a></span></div>{{/projectUrl}}
+                {{#scmUrl}}<div class="rail-row"><span class="rail-label">SCM</span><span class="kv-val"><a href="{{scmUrl}}" target="_blank" rel="noopener noreferrer">{{scmUrl}}</a></span></div>{{/scmUrl}}
+                {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+                {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+                {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+                {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
+                <div class="rail-row"><span class="rail-label">Client setup</span><span class="kv-val"><a href="/maven-ui/how-to-use">Maven guide &rarr;</a></span></div>
+            </div>
+        </div>
+        {{#deletion}}
+        <details class="danger-disclosure">
+            <summary>Delete package from repository</summary>
+            <div class="danger-disclosure-body">
+                <p class="package-muted" style="margin:0;">Deletion removes every published release of <code>{{packageCoordinate}}</code> and requires no recorded downloads and no known dependents in this repository.</p>
+                <div class="danger-actions">
+                    <form method="post" action="{{packageUrl}}" class="maven-delete" data-confirm="Delete every version of {{packageCoordinate}}? This cannot be undone.">
+                        <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                        <button class="button small danger" type="submit">Delete the whole package</button>
+                    </form>
+                </div>
+            </div>
+        </details>
+        {{/deletion}}
+    </div>
+</div>

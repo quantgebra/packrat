@@ -1,0 +1,136 @@
+<div class="page-head">
+    <div>
+        <h1>
+            <span class="mono">{{name}}</span>
+            <span class="badge cyan">/artifacts/main</span>
+        </h1>
+        <p class="subtitle">Generic versioned build bundles with attached source provenance metadata.</p>
+    </div>
+    <div class="page-actions">
+        {{#latestZipUrl}}<a class="button" href="{{latestZipUrl}}">Download latest ZIP</a>{{/latestZipUrl}}
+        <a class="button primary" href="{{latestVersionUrl}}">Inspect {{latestVersion}} &rarr;</a>
+    </div>
+</div>
+
+<div class="provenance-bar">
+    <div class="prov-cell">
+        <span class="prov-label">Latest Release</span>
+        <span class="prov-value"><a href="{{latestVersionUrl}}" class="mono-small">{{latestVersion}}</a></span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value">
+            {{#provenance.repoUrl}}<a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a>{{/provenance.repoUrl}}
+            {{^provenance.repoUrl}}<span class="muted">&mdash;</span>{{/provenance.repoUrl}}
+        </span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Latest Commit</span>
+        <span class="prov-value">
+            {{#provenance.commitUrl}}<a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<code>{{provenance.shortCommitSha}}</code>{{/provenance.commitSha}}{{^provenance.commitSha}}<span class="muted">&mdash;</span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+        </span>
+    </div>
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value"><strong>{{versionCount}}</strong> {{versionWord}} &middot; <strong>{{totalDownloads}}</strong> downloads</span>
+    </div>
+</div>
+
+<div class="install-box">
+    <div class="install-box-main">
+        <div class="install-box-caption"><span>Download Latest Archive ({{latestVersion}}) &mdash; <code>/artifacts/main</code></span></div>
+        <pre id="artifact-pkg-curl">{{curlCommand}}</pre>
+    </div>
+    <button class="install-copy-btn" type="button" data-copy="artifact-pkg-curl">Copy</button>
+</div>
+
+<div class="pkg-tabs">
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-versions" checked>
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-metadata">
+    <div class="tabs">
+        <label for="pkg-tab-versions">Versions <span class="tab-count">{{versionCount}}</span></label>
+        <label for="pkg-tab-metadata">Metadata &amp; Provenance</label>
+    </div>
+    <div class="tab-panel tab-versions">
+        <div class="table-surface">
+            <table class="versions-table">
+                <thead>
+                    <tr>
+                        <th>Version &amp; Build Provenance</th>
+                        <th class="cell-right">Downloads</th>
+                        <th>Distribution</th>
+                        <th>Published</th>
+                        <th>By</th>
+                        <th class="cell-right">Inspect</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#versions}}
+                    <tr>
+                        <td>
+                            <div class="inline-flex-cell">
+                                <a href="{{url}}"><strong>{{version}}</strong></a>
+                                {{#isLatest}}<span class="badge success">latest</span>{{/isLatest}}
+                            </div>
+                            {{#provenance.hasProvenance}}
+                            <div class="pkg-summary-line" style="margin-top:4px;">
+                                {{#provenance.commitUrl}}<span>Commit <a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span>{{/provenance.commitUrl}}{{^provenance.commitUrl}}{{#provenance.commitSha}}<span>Commit <code>{{provenance.shortCommitSha}}</code></span>{{/provenance.commitSha}}{{/provenance.commitUrl}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>Source <a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span>{{/provenance.repoUrl}}{{/provenance.commitSha}}{{#provenance.buildUrl}}{{#provenance.commitSha}}<span>&middot;</span>{{/provenance.commitSha}}{{^provenance.commitSha}}{{#provenance.repoUrl}}<span>&middot;</span>{{/provenance.repoUrl}}{{/provenance.commitSha}}<span>Build <a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>{{/provenance.buildUrl}}
+                            </div>
+                            {{/provenance.hasProvenance}}
+                        </td>
+                        <td class="cell-right mono-small nowrap-cell">{{downloadCount}}</td>
+                        <td class="dl-cell"><div class="dl-bar"><div style="width: {{barWidth}}%;"></div></div></td>
+                        <td class="mono-small nowrap-cell">{{published}}</td>
+                        <td class="mono-small">{{publishedBy}}</td>
+                        <td class="cell-right nowrap-cell"><a class="button small" href="{{url}}">Bundle details &rarr;</a></td>
+                    </tr>
+                    {{/versions}}
+                </tbody>
+            </table>
+            {{#pagination}}
+            <div class="table-pagination" aria-label="Bundle versions pagination">
+                <span class="table-pagination-info">
+                    Showing <strong>{{rangeStart}}&ndash;{{rangeEnd}}</strong> of <strong>{{totalItems}}</strong> {{itemWord}}
+                </span>
+                <div class="table-pagination-controls">
+                    {{#previousUrl}}<a class="page-btn" href="{{previousUrl}}">&larr; Prev</a>{{/previousUrl}}
+                    {{^previousUrl}}<span class="page-btn is-disabled" aria-disabled="true">&larr; Prev</span>{{/previousUrl}}
+                    {{#pages}}
+                    {{#isEllipsis}}<span class="page-ellipsis" aria-hidden="true">{{label}}</span>{{/isEllipsis}}
+                    {{^isEllipsis}}
+                    {{#isCurrent}}<span class="page-btn is-current" aria-current="page">{{label}}</span>{{/isCurrent}}
+                    {{^isCurrent}}<a class="page-btn" href="{{url}}">{{label}}</a>{{/isCurrent}}
+                    {{/isEllipsis}}
+                    {{/pages}}
+                    {{#nextUrl}}<a class="page-btn" href="{{nextUrl}}">Next &rarr;</a>{{/nextUrl}}
+                    {{^nextUrl}}<span class="page-btn is-disabled" aria-disabled="true">Next &rarr;</span>{{/nextUrl}}
+                </div>
+            </div>
+            {{/pagination}}
+        </div>
+    </div>
+    <div class="tab-panel tab-metadata">
+        <div class="rail-card metadata-card">
+            <h4>Bundle Metadata &amp; Latest Provenance</h4>
+            <div class="metadata-grid">
+                <div class="rail-row"><span class="rail-label">Repository</span><span class="kv-val"><code>/artifacts/main</code></span></div>
+                <div class="rail-row"><span class="rail-label">Bundle</span><span class="kv-val mono-small">{{name}}</span></div>
+                <div class="rail-row"><span class="rail-label">Latest version</span><span class="kv-val"><a href="{{latestVersionUrl}}" class="mono-small">{{latestVersion}}</a></span></div>
+                <div class="rail-row"><span class="rail-label">Versions</span><span class="kv-val mono-small">{{versionCount}}</span></div>
+                <div class="rail-row"><span class="rail-label">Total downloads</span><span class="kv-val mono-small">{{totalDownloads}}</span></div>
+                {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+                {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+                {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+                {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
+                {{#latestZipUrl}}<div class="rail-row"><span class="rail-label">Latest archive</span><span class="kv-val"><a href="{{latestZipUrl}}">artifacts.zip</a></span></div>{{/latestZipUrl}}
+            </div>
+        </div>
+    </div>
+</div>

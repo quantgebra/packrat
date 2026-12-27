@@ -17,9 +17,11 @@ import type {NpmRelease} from "@/modules/npm/npm-release";
 import type {NpmRepository} from "@/modules/npm/persistence/npm-repository";
 import type {AuditService} from "@/core/audit/audit-service";
 import type {DownloadStats} from "@/core/stats/download-stats";
+import {GitHubTraceability} from "@/core/transactions/github-traceability";
 import type {TransactionService} from "@/core/transactions/transaction-service";
 import type {IncomingFile} from "@/core/transactions/transaction-publisher";
 import {TransactionError, Transaction} from "@/core/transactions/transaction";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import type {Actor} from "@/core/auth/actor";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
@@ -192,10 +194,15 @@ export class NpmRegistryController {
     // -----------------------------------------------------------------------------------------------------------------
     // open a transaction of uploads, write the tarball and commit it, in the caller's transaction.
     private async publishIn(entityManager: EntityManager, actor: Actor, document: NpmPublishDocument): Promise<void> {
-        const transaction: Transaction = this.transactionService.begin(entityManager, actor);
+        let initialSource: TransactionSource | undefined;
+        if (GitHubTraceability.hasAnyField(document.source)) {
+            initialSource = document.source;
+        }
+        const transaction: Transaction = this.transactionService.begin(entityManager, actor, initialSource);
         const file: IncomingFile = {
             path: document.packageName.tarballPath(document.version),
             buffer: document.tarball,
+            input: document.source,
         };
         await this.transactionService.stage(entityManager, transaction.id, actor, NpmModule.mount, [file]);
         await this.transactionService.commit(entityManager, transaction.id, actor);
@@ -242,6 +249,7 @@ export class NpmRegistryController {
             const file: IncomingFile = {
                 path: document.packageName.tarballPath(document.version),
                 buffer: document.tarball,
+                input: document.source,
             };
             await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
                 (entityManager: EntityManager) => this.transactionService.stage(entityManager, routeParams.routeParam(req, "id"), req.auth!, NpmModule.mount, [file]),

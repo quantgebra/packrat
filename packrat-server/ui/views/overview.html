@@ -58,7 +58,7 @@
                     {{/provenance.hasProvenance}}
                 </td>
                 <td class="nowrap-cell"><span class="badge cyan">{{mountLabel}}</span></td>
-                <td class="nowrap-cell"><span class="badge">{{version}}</span></td>
+                <td class="nowrap-cell">{{#versionUrl}}<a class="badge badge-link" href="{{versionUrl}}">{{version}}</a>{{/versionUrl}}{{^versionUrl}}<span class="badge">{{version}}</span>{{/versionUrl}}</td>
                 <td class="cell-right mono-small">{{publishedDate}}</td>
             </tr>
             {{/matches}}
@@ -145,15 +145,16 @@
             <div class="table-toolbar" data-filter-table="overview-recent-table">
                 <div class="table-toolbar-search">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04-1.06 1.06-3.04-3.04Z"/></svg>
-                    <input type="search" data-filter-query placeholder="Filter by package, commit, or format..." aria-label="Filter recent packages">
+                    <input type="search" data-filter-query placeholder="Filter current page..." aria-label="Filter recent packages">
                 </div>
-                <div class="filter-chips">
-                    <button type="button" class="filter-chip active" data-filter-chip="module" data-filter-val="">All</button>
+                <div class="filter-chips" role="navigation" aria-label="Filter recent packages by format">
+                    <a href="{{allFormatUrl}}" class="filter-chip{{#isAllFormatActive}} active{{/isAllFormatActive}}">All</a>
                     {{#moduleChips}}
-                    <button type="button" class="filter-chip" data-filter-chip="module" data-filter-val="{{moduleName}}">{{label}}</button>
+                    <a href="{{url}}" class="filter-chip{{#isActive}} active{{/isActive}}">{{label}}</a>
                     {{/moduleChips}}
                 </div>
             </div>
+            {{#recentPackages.length}}
             <table class="data-table" id="overview-recent-table">
                 <thead>
                     <tr>
@@ -178,12 +179,38 @@
                             </div>
                         </td>
                         <td class="nowrap-cell"><span class="badge cyan">{{mountLabel}}</span></td>
-                        <td class="nowrap-cell"><span class="badge">{{version}}</span></td>
+                        <td class="nowrap-cell">{{#versionUrl}}<a class="badge badge-link" href="{{versionUrl}}">{{version}}</a>{{/versionUrl}}{{^versionUrl}}<span class="badge">{{version}}</span>{{/versionUrl}}</td>
                         <td class="cell-right mono-small">{{publishedDate}}</td>
                     </tr>
                     {{/recentPackages}}
                 </tbody>
             </table>
+            {{/recentPackages.length}}
+            {{^recentPackages.length}}
+            <div class="panel-body">
+                <p class="muted" style="margin:0;">No published packages in this format yet.</p>
+            </div>
+            {{/recentPackages.length}}
+            {{#pagination}}
+            <div class="table-pagination" aria-label="Recently Published pagination">
+                <span class="table-pagination-info">
+                    Showing <strong>{{rangeStart}}&ndash;{{rangeEnd}}</strong> of <strong>{{totalItems}}</strong> {{itemWord}}
+                </span>
+                <div class="table-pagination-controls">
+                    {{#previousUrl}}<a class="page-btn" href="{{previousUrl}}">&larr; Prev</a>{{/previousUrl}}
+                    {{^previousUrl}}<span class="page-btn is-disabled" aria-disabled="true">&larr; Prev</span>{{/previousUrl}}
+                    {{#pages}}
+                    {{#isEllipsis}}<span class="page-ellipsis" aria-hidden="true">{{label}}</span>{{/isEllipsis}}
+                    {{^isEllipsis}}
+                    {{#isCurrent}}<span class="page-btn is-current" aria-current="page">{{label}}</span>{{/isCurrent}}
+                    {{^isCurrent}}<a class="page-btn" href="{{url}}">{{label}}</a>{{/isCurrent}}
+                    {{/isEllipsis}}
+                    {{/pages}}
+                    {{#nextUrl}}<a class="page-btn" href="{{nextUrl}}">Next &rarr;</a>{{/nextUrl}}
+                    {{^nextUrl}}<span class="page-btn is-disabled" aria-disabled="true">Next &rarr;</span>{{/nextUrl}}
+                </div>
+            </div>
+            {{/pagination}}
         </div>
         {{/hasRecentPackages}}
         {{^hasRecentPackages}}

@@ -87,12 +87,16 @@ export class OciHttpModule implements HttpModule {
                     provenanceSource = metadata.source;
                 }
                 const publishedAt: Date = latestTag?.updatedAt ?? latestManifest?.createdAt ?? new Date(0);
+                const encodedRepo: string = encodeURIComponent(repository.repositoryName);
                 let versionText: string = "untagged";
+                let versionUrl: string | null = null;
                 if (latestTag !== undefined) {
                     versionText = latestTag.name;
+                    versionUrl = `/oci-ui/repository/${encodedRepo}/version/${encodeURIComponent(latestTag.name)}`;
                 }
                 else if (latestManifest !== undefined) {
                     versionText = `${latestManifest.digest.slice(0, 16)}…`;
+                    versionUrl = `/oci-ui/repository/${encodedRepo}/version/${encodeURIComponent(latestManifest.digest)}`;
                 }
                 const item: ModuleOverviewPackage = {
                     moduleName: OciModule.mount.moduleName,
@@ -100,7 +104,8 @@ export class OciHttpModule implements HttpModule {
                     name: repository.repositoryName,
                     version: versionText,
                     summary: description,
-                    url: `/oci-ui/repository/${encodeURIComponent(repository.repositoryName)}`,
+                    url: `/oci-ui/repository/${encodedRepo}`,
+                    versionUrl,
                     publishedAt,
                     publishedBy: null,
                     commitSha: commitOrDigest,

@@ -1,10 +1,11 @@
-// this lets people browse NuGet packages with normal pages, links, and a search form.
-// the repository owns the archives, and the catalog owns search and version ordering; the browser needs no
-// duplicate model.
+// this lets people browse NuGet packages with normal pages, links, and a search form: the package list, the
+// repositories page, a package's paginated versions overview (Level 2), and one version's detail page (Level 3).
 
 import * as express from "express";
 import type {PublishedVersion} from "@/core/catalog/catalog-reader";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -28,10 +29,11 @@ type NugetSortOptionView = {
 };
 
 // =====================================================================================================================
-// one package row on the list: the package's latest version, its tags, and its total downloads.
+// one package row on the list: links to Level 2 package overview and Level 3 latest version detail.
 type NugetPackageRowView = {
     id: string;
     url: string;
+    latestVersionUrl: string;
     description: string | null;
     tags: string[];
     hasTags: boolean;
@@ -56,13 +58,15 @@ type NugetIndexView = {
 };
 
 // =====================================================================================================================
-// one row on the Versions tab, newest first.
+// one row on the Level 2 Versions table and in the Level 3 version selector, newest first.
 type NugetVersionRowView = {
     version: string;
     url: string;
+    provenance: ProvenanceView;
     downloadCount: string;
     barWidth: number;
     published: string;
+    publishedBy: string;
     isCurrent: boolean;
     isLatest: boolean;
 };
@@ -82,9 +86,30 @@ type NugetDependencyGroupView = {
 };
 
 // =====================================================================================================================
-// what views/nuget/package.html is filled from: the selected version, its archive, and the package's other versions.
+// what views/nuget/package-versions.html (Level 2) is filled from: all versions of one NuGet package, paginated.
+type NugetPackageOverviewView = {
+    id: string;
+    description: string | null;
+    latestVersion: string;
+    latestVersionUrl: string;
+    totalDownloads: string;
+    versionCount: number;
+    versionWord: string;
+    versions: NugetVersionRowView[];
+    pagination: PaginationView | null;
+    install: string;
+    authors: string | null;
+    tags: string | null;
+    license: string | null;
+    projectUrl: string | null;
+    provenance: ProvenanceView;
+};
+
+// =====================================================================================================================
+// what views/nuget/package.html (Level 3) is filled from: one selected version, its archive, and dependencies.
 type NugetPackageView = {
     id: string;
+    packageOverviewUrl: string;
     version: string;
     isLatest: boolean;
     description: string | null;
@@ -110,7 +135,7 @@ type NugetPackageView = {
 };
 
 // =====================================================================================================================
-// a package's registration and its download sums, which its page shows together.
+// a package's registration and its download sums, which its pages show together.
 type RegistrationAndDownloads = {
     registration: NugetRegistration | null;
     counts: PackageVersionDownloads[];
@@ -118,7 +143,7 @@ type RegistrationAndDownloads = {
 };
 
 // =====================================================================================================================
-// the NuGet browser pages: the package list, the repositories page, and one package's details.
+// the NuGet browser pages: the package list, the repositories page, package versions overview, and version detail.
 export class NugetPageController {
 
     // =================================================================================================================
@@ -137,6 +162,20 @@ export class NugetPageController {
         else {
             result = `${(size / (1024 * 1024)).toFixed(1)} MB`;
         }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // browser URL for Level 2 package overview (all versions).
+    private static packageOverviewUrl(packageId: string): string {
+        const result: string = `/nuget-ui/package/${encodeURIComponent(packageId)}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // browser URL for Level 3 single version detail.
+    private static versionDetailUrl(packageId: string, version: string): string {
+        const result: string = `/nuget-ui/package/${encodeURIComponent(packageId)}/version/${encodeURIComponent(version)}`;
         return result;
     }
 
@@ -221,7 +260,9 @@ export class NugetPageController {
     private readonly downloadStats: DownloadStats;
     // the package list template.
     private readonly indexTemplate: PageTemplate<NugetIndexView>;
-    // the package page template.
+    // the Level 2 package overview (all versions) template.
+    private readonly packageOverviewTemplate: PageTemplate<NugetPackageOverviewView>;
+    // the Level 3 single version page template.
     private readonly packageTemplate: PageTemplate<NugetPackageView>;
     // the repositories page template.
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
@@ -240,6 +281,7 @@ export class NugetPageController {
         this.pageRenderer = pageRenderer;
         this.downloadStats = downloadStats;
         this.indexTemplate = pageRenderer.template<NugetIndexView>("nuget/index.html");
+        this.packageOverviewTemplate = pageRenderer.template<NugetPackageOverviewView>("nuget/package-versions.html");
         this.packageTemplate = pageRenderer.template<NugetPackageView>("nuget/package.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
     }
@@ -247,24 +289,11 @@ export class NugetPageController {
     // -----------------------------------------------------------------------------------------------------------------
     createRouter(): express.Router {
         const result: express.Router = express.Router();
-        result.get("/nuget-ui", this.authController.requireBrowserUser.bind(this.authController), this.index.bind(this));
-        result.get("/nuget-ui/repositories", this.authController.requireBrowserUser.bind(this.authController), this.repositoriesPage.bind(this));
-        result.get("/nuget-ui/package/:name", this.authController.requireBrowserUser.bind(this.authController), this.package.bind(this));
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // a page of the search with each package's downloads, read in the request's transaction; an unavailable counter
-    // store leaves the download sums at zero instead of failing the search.
-    private async searchPage(entityManager: EntityManager, search: NugetSearch): Promise<NugetSearchPage> {
-        let counts: RepositoryVersionDownloads[] | undefined;
-        try {
-            counts = await this.downloadStats.countsForRepository(entityManager, NugetModule.mount);
-        }
-        catch {
-            counts = undefined;
-        }
-        const result: NugetSearchPage = await this.nugetCatalog.search(entityManager, search, counts);
+        const browser: express.RequestHandler = this.authController.requireBrowserUser.bind(this.authController);
+        result.get("/nuget-ui", browser, this.index.bind(this));
+        result.get("/nuget-ui/repositories", browser, this.repositoriesPage.bind(this));
+        result.get("/nuget-ui/package/:name/version/:version", browser, this.packageVersion.bind(this));
+        result.get("/nuget-ui/package/:name", browser, this.package.bind(this));
         return result;
     }
 
@@ -301,7 +330,8 @@ export class NugetPageController {
                 const tags: string[] = latest.manifest.tags?.split(/\s+/).filter((tag) => tag.length > 0) ?? [];
                 const row: NugetPackageRowView = {
                     id: latest.manifest.id,
-                    url: `/nuget-ui/package/${encodeURIComponent(latest.manifest.id)}`,
+                    url: NugetPageController.packageOverviewUrl(latest.manifest.id),
+                    latestVersionUrl: NugetPageController.versionDetailUrl(latest.manifest.id, latest.manifest.version),
                     description: latest.manifest.description || null,
                     tags,
                     hasTags: tags.length > 0,
@@ -345,6 +375,21 @@ export class NugetPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // a page of the search with each package's downloads, read in the request's transaction; an unavailable counter
+    // store leaves the download sums at zero instead of failing the search.
+    private async searchPage(entityManager: EntityManager, search: NugetSearch): Promise<NugetSearchPage> {
+        let counts: RepositoryVersionDownloads[] | undefined;
+        try {
+            counts = await this.downloadStats.countsForRepository(entityManager, NugetModule.mount);
+        }
+        catch {
+            counts = undefined;
+        }
+        const result: NugetSearchPage = await this.nugetCatalog.search(entityManager, search, counts);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // list the module's single repository; NuGet repositories are fixed by the module configuration.
     private repositoriesPage(req: express.Request, res: express.Response): void {
         const content: string = this.repositoriesTemplate.render({
@@ -371,37 +416,206 @@ export class NugetPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // read one package's download sums, leaving every count at zero when the counter store is unavailable.
-    private async packageCounts(entityManager: EntityManager, name: string): Promise<PackageVersionDownloads[]> {
-        let result: PackageVersionDownloads[];
-        try {
-            result = await this.downloadStats.countsForPackage(entityManager, NugetModule.mount, name);
+    // serve Level 2 (/nuget-ui/package/:name), or delegate to Level 3 when ?version= is explicitly provided.
+    private async package(req: express.Request, res: express.Response): Promise<void> {
+        const name: string = routeParams.routeParam(req, "name");
+        if (!pathSegments.isSafeSegment(name)) {
+            res.status(400).send("Invalid package name.");
         }
-        catch {
-            result = [];
+        else if (typeof req.query.version === "string") {
+            await this.renderVersionPage(req, res, name, req.query.version.trim());
         }
-        return result;
+        else {
+            await this.renderPackageOverview(req, res, name);
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the package's versions newest first, with their downloads as numbers and as a bar against the busiest version.
-    private versionRows(name: string, versions: NugetPackage[], selected: NugetPackage, counts: PackageVersionDownloads[]): NugetVersionRowView[] {
-        const countsByVersion: Map<string, number> = new Map(counts.map((entry) => [entry.version, entry.downloadCount]));
-        const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
-        const result: NugetVersionRowView[] = versions.map((entry, index) => {
-            const downloadCount: number = countsByVersion.get(entry.manifest.version) ?? 0;
-            const row: NugetVersionRowView = {
-                version: entry.manifest.version,
-                url: `/nuget-ui/package/${encodeURIComponent(name)}?version=${encodeURIComponent(entry.manifest.version)}`,
-                downloadCount: downloadCount.toLocaleString("en-US"),
-                barWidth: maxDownloads > 0 ? Math.max(3, Math.round(downloadCount / maxDownloads * 100)) : 0,
-                published: entry.publishedAt.slice(0, 10),
-                isCurrent: entry === selected,
-                isLatest: index === 0,
-            };
-            return row;
-        });
-        return result;
+    // serve Level 3 (/nuget-ui/package/:name/version/:version) for one specific NuGet release.
+    private async packageVersion(req: express.Request, res: express.Response): Promise<void> {
+        const name: string = routeParams.routeParam(req, "name");
+        const version: string = routeParams.routeParam(req, "version").trim();
+        if (!pathSegments.isSafeSegment(name)) {
+            res.status(400).send("Invalid package name.");
+        }
+        else {
+            await this.renderVersionPage(req, res, name, version);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 2 (/nuget-ui/package/:name): paginated table of all versions of a NuGet package.
+    private async renderPackageOverview(req: express.Request, res: express.Response, name: string): Promise<void> {
+        try {
+            const found: RegistrationAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
+            );
+            const registration: NugetRegistration | null = found.registration;
+            const versions: NugetPackage[] = registration ? registration.versions.slice().reverse() : [];
+            const latest: NugetPackage | undefined = versions[0];
+            if (!registration || latest === undefined) {
+                res.status(404).send("Package version not found.");
+            }
+            else {
+                const manifest: NugetPackage["manifest"] = latest.manifest;
+                const totalDownloads: number = found.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+                const serviceIndexUrl: string = `${requestOrigin.originOf(req)}${NugetModule.mount.path}/v3/index.json`;
+                const latestPublished: PublishedVersion | undefined = found.publishedByVersionKey.get(latest.versionKey);
+                const provenance: ProvenanceView = provenanceViewModule.formatProvenance(latestPublished?.source);
+                const overviewUrl: string = NugetPageController.packageOverviewUrl(manifest.id);
+                const allRows: NugetVersionRowView[] = this.versionRows(
+                    manifest.id,
+                    versions,
+                    null,
+                    found.counts,
+                    found.publishedByVersionKey,
+                );
+                const paginated: PaginatedSlice<NugetVersionRowView> = paginationViewModule.paginateItems(
+                    allRows,
+                    req.query.page,
+                    paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                    "version",
+                    "versions",
+                    (page: number): string => (page > 1 ? `${overviewUrl}?page=${page}` : overviewUrl),
+                );
+                const content: string = this.packageOverviewTemplate.render({
+                    id: manifest.id,
+                    description: manifest.description || null,
+                    latestVersion: manifest.version,
+                    latestVersionUrl: NugetPageController.versionDetailUrl(manifest.id, manifest.version),
+                    totalDownloads: totalDownloads.toLocaleString("en-US"),
+                    versionCount: versions.length,
+                    versionWord: versions.length === 1 ? "version" : "versions",
+                    versions: paginated.items,
+                    pagination: paginated.pagination,
+                    install: `dotnet add package ${manifest.id} --version ${manifest.version} --source ${serviceIndexUrl}`,
+                    authors: manifest.authors || null,
+                    tags: manifest.tags || null,
+                    license: manifest.license || null,
+                    projectUrl: NugetPageController.safeUrl(manifest.projectUrl),
+                    provenance,
+                });
+                res.type("html").send(
+                    this.pageRenderer.page({
+                        title: manifest.id,
+                        content,
+                        actor: req.auth,
+                        current: {
+                            moduleName: NugetModule.mount.moduleName,
+                            repositoryName: NugetModule.mount.repositoryName,
+                        },
+                        breadcrumbs: [
+                            {
+                                label: "NuGet",
+                                url: "/nuget-ui",
+                            },
+                            {label: manifest.id},
+                        ],
+                    }),
+                );
+            }
+        }
+        catch {
+            res.status(500).send("Unable to read this package.");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 3 (/nuget-ui/package/:name/version/:version): single NuGet version detail page.
+    private async renderVersionPage(
+        req: express.Request,
+        res: express.Response,
+        name: string,
+        wantedVersion: string,
+    ): Promise<void> {
+        try {
+            const found: RegistrationAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
+            );
+            const registration: NugetRegistration | null = found.registration;
+            const versions: NugetPackage[] = registration ? registration.versions.slice().reverse() : [];
+            const selected: NugetPackage | undefined = versions.find(
+                (entry) => entry.manifest.version === wantedVersion,
+            );
+            if (!registration || selected === undefined) {
+                res.status(404).send("Package version not found.");
+            }
+            else {
+                const counts: PackageVersionDownloads[] = found.counts;
+                const selectedVersionCounts: PackageVersionDownloads | undefined = counts.find(
+                    (entry) => entry.version === selected.manifest.version,
+                );
+                const countsByFile: Map<string, number> = new Map(
+                    (selectedVersionCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]),
+                );
+                const totalDownloads: number = counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+                const versionDownloads: number = selectedVersionCounts?.downloadCount ?? 0;
+                const manifest: NugetPackage["manifest"] = selected.manifest;
+                const dependencyGroups: NugetDependencyGroupView[] = NugetPageController.dependencyGroups(manifest);
+                const dependencyCount: number = dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
+                const serviceIndexUrl: string = `${requestOrigin.originOf(req)}${NugetModule.mount.path}/v3/index.json`;
+                const encodedArchivePath: string = selected.archivePath
+                    .split("/")
+                    .map((segment) => encodeURIComponent(segment))
+                    .join("/");
+                const selectedPublished: PublishedVersion | undefined = found.publishedByVersionKey.get(
+                    selected.versionKey,
+                );
+                const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selectedPublished?.source);
+                const overviewUrl: string = NugetPageController.packageOverviewUrl(manifest.id);
+                const content: string = this.packageTemplate.render({
+                    id: manifest.id,
+                    packageOverviewUrl: overviewUrl,
+                    version: manifest.version,
+                    isLatest: selected === versions[0],
+                    description: manifest.description || null,
+                    totalDownloads: totalDownloads.toLocaleString("en-US"),
+                    versionDownloads: versionDownloads.toLocaleString("en-US"),
+                    published: selected.publishedAt.slice(0, 10),
+                    publishedBy: selectedPublished?.publishedBy || null,
+                    provenance,
+                    size: NugetPageController.formatSize(selected.size),
+                    versions: this.versionRows(manifest.id, versions, selected, counts, found.publishedByVersionKey),
+                    dependencyGroups,
+                    dependencyCount,
+                    hasDependencies: dependencyCount > 0,
+                    fileName: selected.fileName,
+                    fileUrl: `${NugetModule.mount.path}/v3-flatcontainer/${encodedArchivePath}`,
+                    fileDownloads: (countsByFile.get(selected.fileName) ?? 0).toLocaleString("en-US"),
+                    install: `dotnet add package ${manifest.id} --version ${manifest.version} --source ${serviceIndexUrl}`,
+                    authors: manifest.authors || null,
+                    tags: manifest.tags || null,
+                    license: manifest.license || null,
+                    projectUrl: NugetPageController.safeUrl(manifest.projectUrl),
+                    versionCount: versions.length,
+                });
+                res.type("html").send(
+                    this.pageRenderer.page({
+                        title: `${manifest.id} ${manifest.version}`,
+                        content,
+                        actor: req.auth,
+                        current: {
+                            moduleName: NugetModule.mount.moduleName,
+                            repositoryName: NugetModule.mount.repositoryName,
+                        },
+                        breadcrumbs: [
+                            {
+                                label: "NuGet",
+                                url: "/nuget-ui",
+                            },
+                            {
+                                label: manifest.id,
+                                url: overviewUrl,
+                            },
+                            {label: manifest.version},
+                        ],
+                    }),
+                );
+            }
+        }
+        catch {
+            res.status(500).send("Unable to read this package.");
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -431,96 +645,45 @@ export class NugetPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // show the package's versions newest first and the archive in the selected version.
-    private async package(req: express.Request, res: express.Response): Promise<void> {
-        const name: string = routeParams.routeParam(req, "name");
-        if (pathSegments.isSafeSegment(name)) {
-            try {
-                const found: RegistrationAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                    (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
-                );
-                const registration: NugetRegistration | null = found.registration;
-                const versions: NugetPackage[] = registration ? registration.versions.slice().reverse() : [];
-                const version: string = typeof req.query.version === "string" ? req.query.version : versions[0]?.manifest.version;
-                const selected: NugetPackage | undefined = versions.find((entry) => entry.manifest.version === version);
-                if (registration && selected) {
-                    const counts: PackageVersionDownloads[] = found.counts;
-                    const selectedVersionCounts: PackageVersionDownloads | undefined = counts.find(
-                        (entry) => entry.version === selected.manifest.version,
-                    );
-                    const countsByFile: Map<string, number> = new Map(
-                        (selectedVersionCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]),
-                    );
-                    const totalDownloads: number = counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
-                    const versionDownloads: number = selectedVersionCounts?.downloadCount ?? 0;
-                    const manifest: NugetPackage["manifest"] = selected.manifest;
-                    const dependencyGroups: NugetDependencyGroupView[] = NugetPageController.dependencyGroups(manifest);
-                    const dependencyCount: number = dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
-                    const serviceIndexUrl: string = `${requestOrigin.originOf(req)}${NugetModule.mount.path}/v3/index.json`;
-                    const encodedArchivePath: string = selected.archivePath
-                        .split("/")
-                        .map((segment) => encodeURIComponent(segment))
-                        .join("/");
-                    const selectedPublished: PublishedVersion | undefined = found.publishedByVersionKey.get(
-                        selected.versionKey,
-                    );
-                    const provenance: ProvenanceView = provenanceViewModule.formatProvenance(
-                        selectedPublished?.source,
-                    );
-                    const content: string = this.packageTemplate.render({
-                        id: manifest.id,
-                        version: manifest.version,
-                        isLatest: selected === versions[0],
-                        description: manifest.description || null,
-                        totalDownloads: totalDownloads.toLocaleString("en-US"),
-                        versionDownloads: versionDownloads.toLocaleString("en-US"),
-                        published: selected.publishedAt.slice(0, 10),
-                        publishedBy: selectedPublished?.publishedBy || null,
-                        provenance,
-                        size: NugetPageController.formatSize(selected.size),
-                        versions: this.versionRows(manifest.id, versions, selected, counts),
-                        dependencyGroups,
-                        dependencyCount,
-                        hasDependencies: dependencyCount > 0,
-                        fileName: selected.fileName,
-                        fileUrl: `${NugetModule.mount.path}/v3-flatcontainer/${encodedArchivePath}`,
-                        fileDownloads: (countsByFile.get(selected.fileName) ?? 0).toLocaleString("en-US"),
-                        install: `dotnet add package ${manifest.id} --version ${manifest.version} --source ${serviceIndexUrl}`,
-                        authors: manifest.authors || null,
-                        tags: manifest.tags || null,
-                        license: manifest.license || null,
-                        projectUrl: NugetPageController.safeUrl(manifest.projectUrl),
-                        versionCount: versions.length,
-                    });
-                    res.type("html").send(
-                        this.pageRenderer.page({
-                            title: selected.manifest.id,
-                            content,
-                            actor: req.auth,
-                            current: {
-                                moduleName: NugetModule.mount.moduleName,
-                                repositoryName: NugetModule.mount.repositoryName,
-                            },
-                            breadcrumbs: [
-                                {
-                                    label: "NuGet",
-                                    url: "/nuget-ui",
-                                },
-                                {label: selected.manifest.id},
-                            ],
-                        }),
-                    );
-                }
-                else {
-                    res.status(404).send("Package version not found.");
-                }
-            }
-            catch {
-                res.status(500).send("Unable to read this package.");
-            }
+    // read one package's download sums, leaving every count at zero when the counter store is unavailable.
+    private async packageCounts(entityManager: EntityManager, name: string): Promise<PackageVersionDownloads[]> {
+        let result: PackageVersionDownloads[];
+        try {
+            result = await this.downloadStats.countsForPackage(entityManager, NugetModule.mount, name);
         }
-        else {
-            res.status(400).send("Invalid package name.");
+        catch {
+            result = [];
         }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the package's versions newest first, with their provenance and downloads as numbers and as a bar.
+    private versionRows(
+        name: string,
+        versions: NugetPackage[],
+        selected: NugetPackage | null,
+        counts: PackageVersionDownloads[],
+        publishedByVersionKey: Map<string, PublishedVersion>,
+    ): NugetVersionRowView[] {
+        const countsByVersion: Map<string, number> = new Map(counts.map((entry) => [entry.version, entry.downloadCount]));
+        const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
+        const result: NugetVersionRowView[] = versions.map((entry, index) => {
+            const downloadCount: number = countsByVersion.get(entry.manifest.version) ?? 0;
+            const published: PublishedVersion | undefined = publishedByVersionKey.get(entry.versionKey);
+            const row: NugetVersionRowView = {
+                version: entry.manifest.version,
+                url: NugetPageController.versionDetailUrl(name, entry.manifest.version),
+                provenance: provenanceViewModule.formatProvenance(published?.source),
+                downloadCount: downloadCount.toLocaleString("en-US"),
+                barWidth: maxDownloads > 0 ? Math.max(3, Math.round(downloadCount / maxDownloads * 100)) : 0,
+                published: entry.publishedAt.slice(0, 10),
+                publishedBy: published?.publishedBy || entry.manifest.authors || "—",
+                isCurrent: selected !== null && entry === selected,
+                isLatest: index === 0,
+            };
+            return row;
+        });
+        return result;
     }
 }

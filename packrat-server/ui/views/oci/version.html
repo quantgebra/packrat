@@ -1,0 +1,188 @@
+<div class="page-head">
+    <div>
+        <h1>
+            <a href="{{repositoryUrl}}" class="mono" style="color:inherit; text-decoration:none;">{{repositoryName}}</a>
+            <code class="pkg-version" title="{{reference}}">{{shortReference}}</code>
+            {{#hasSiblingTags}}
+            <span class="oci-tag-list">
+                {{#siblingTags}}
+                <a href="{{url}}" class="oci-tag-pill{{#isLatestTag}} is-latest{{/isLatestTag}}{{#isShaTag}} is-muted{{/isShaTag}}">{{name}}</a>
+                {{/siblingTags}}
+            </span>
+            {{/hasSiblingTags}}
+            <span class="badge tag">manifest &middot; {{size}}</span>
+        </h1>
+        {{#description}}<p class="subtitle">{{description}}</p>{{/description}}
+    </div>
+    {{#hasReferences}}
+    <div class="page-actions">
+        <label for="oci-reference-picker" class="mono-small" style="color:var(--muted); font-weight:600;">Reference</label>
+        <select id="oci-reference-picker" class="mono" data-version-select>
+            {{#referenceOptions}}
+            <option value="{{url}}"{{#isCurrent}} selected{{/isCurrent}}>{{label}}</option>
+            {{/referenceOptions}}
+        </select>
+    </div>
+    {{/hasReferences}}
+</div>
+
+<div class="provenance-bar">
+    <div class="prov-cell">
+        <span class="prov-label">Source Repository</span>
+        <span class="prov-value">
+            {{#provenance.repoUrl}}<a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}} &#8599;</a>{{/provenance.repoUrl}}
+            {{^provenance.repoUrl}}<span class="muted">&mdash;</span>{{/provenance.repoUrl}}
+        </span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Git Commit</span>
+        <span class="prov-value">
+            {{#provenance.commitUrl}}<a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}} &#8599;</a>{{/provenance.commitUrl}}
+            {{^provenance.commitUrl}}{{#provenance.commitSha}}<code>{{provenance.shortCommitSha}}</code>{{/provenance.commitSha}}{{^provenance.commitSha}}<span class="muted">&mdash;</span>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+        </span>
+    </div>
+    {{#provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">CI Workflow Run</span>
+        <span class="prov-value"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span>
+    </div>
+    {{/provenance.buildUrl}}
+    <div class="prov-cell">
+        <span class="prov-label">Updated</span>
+        <span class="prov-value mono-small">{{#updated}}<time data-local datetime="{{iso}}">{{display}}</time>{{/updated}}</span>
+    </div>
+    <div class="prov-cell">
+        <span class="prov-label">Activity</span>
+        <span class="prov-value">Pulls <strong>{{versionDownloads}}</strong> this version (<strong>{{totalDownloads}}</strong> total)</span>
+    </div>
+</div>
+
+{{#pullByTag}}
+<div class="install-box" style="margin-bottom:10px;">
+    <div class="install-box-main">
+        <div class="install-box-caption"><span>Pull this tag</span></div>
+        <pre id="oci-pull-tag">{{pullByTag}}</pre>
+    </div>
+    <button class="install-copy-btn" type="button" data-copy="oci-pull-tag">Copy</button>
+</div>
+{{/pullByTag}}
+<div class="install-box">
+    <div class="install-box-main">
+        <div class="install-box-caption"><span>Pull this manifest by digest</span></div>
+        <pre id="oci-pull-digest">{{pullByDigest}}</pre>
+    </div>
+    <button class="install-copy-btn" type="button" data-copy="oci-pull-digest">Copy</button>
+</div>
+
+<div class="pkg-tabs">
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-layers" checked>
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-annotations">
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-metadata">
+    <div class="tabs">
+        <label for="pkg-tab-layers">{{descriptorTabLabel}} <span class="tab-count">{{descriptorCount}}</span></label>
+        <label for="pkg-tab-annotations">Annotations &amp; Labels <span class="tab-count">{{annotationCount}}</span></label>
+        <label for="pkg-tab-metadata">Metadata &amp; Provenance</label>
+    </div>
+    <div class="tab-panel tab-layers">
+        {{#childManifests.length}}
+        <div class="table-surface">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Platform</th>
+                        <th>Child Manifest Digest</th>
+                        <th>Media Type</th>
+                        <th class="cell-right">Size</th>
+                        <th class="cell-right">Inspect</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#childManifests}}
+                    <tr>
+                        <td><span class="badge cyan">{{platformLabel}}</span></td>
+                        <td class="nowrap-cell">
+                            <span class="inline-flex-cell"><a href="{{url}}" title="{{digest}}"><code>{{shortDigest}}</code></a> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
+                        </td>
+                        <td class="mono-small">{{mediaType}}</td>
+                        <td class="cell-right mono-small nowrap-cell">{{size}}</td>
+                        <td class="cell-right nowrap-cell"><a class="button small" href="{{url}}">Inspect &rarr;</a></td>
+                    </tr>
+                    {{/childManifests}}
+                </tbody>
+            </table>
+        </div>
+        {{/childManifests.length}}
+        {{^childManifests.length}}
+            {{#blobDescriptors.length}}
+            <div class="table-surface">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Role</th>
+                            <th>Blob Digest</th>
+                            <th>Media Type</th>
+                            <th class="cell-right">Size</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {{#blobDescriptors}}
+                        <tr>
+                            <td><span class="badge {{#isConfig}}cyan{{/isConfig}}{{^isConfig}}tag{{/isConfig}}">{{role}}</span></td>
+                            <td class="nowrap-cell">
+                                <span class="inline-flex-cell"><code title="{{digest}}">{{shortDigest}}</code> <button class="button small" type="button" data-copy-text="{{digest}}">Copy</button></span>
+                            </td>
+                            <td class="mono-small">{{mediaType}}</td>
+                            <td class="cell-right mono-small nowrap-cell">{{size}}</td>
+                        </tr>
+                        {{/blobDescriptors}}
+                    </tbody>
+                </table>
+            </div>
+            {{/blobDescriptors.length}}
+            {{^blobDescriptors.length}}
+            <p class="package-empty">This manifest references no layer or configuration blobs.</p>
+            {{/blobDescriptors.length}}
+        {{/childManifests.length}}
+    </div>
+    <div class="tab-panel tab-annotations">
+        {{#annotations.length}}
+        <div class="table-surface">
+            <table class="data-table">
+                <thead><tr><th>Key</th><th>Source</th><th>Value</th></tr></thead>
+                <tbody>
+                    {{#annotations}}
+                    <tr>
+                        <td class="mono-small">{{name}}</td>
+                        <td><span class="badge tag">{{origin}}</span></td>
+                        <td>{{value}}</td>
+                    </tr>
+                    {{/annotations}}
+                </tbody>
+            </table>
+        </div>
+        {{/annotations.length}}
+        {{^annotations.length}}<p class="package-empty">This manifest has no OCI annotations or image config labels.</p>{{/annotations.length}}
+    </div>
+    <div class="tab-panel tab-metadata">
+        <div class="rail-card metadata-card">
+            <h4>Manifest &amp; Provenance Dossier</h4>
+            <div class="metadata-grid">
+                <div class="rail-row"><span class="rail-label">Repository</span><span class="kv-val"><a href="{{repositoryUrl}}" class="mono-small">{{repositoryName}}</a></span></div>
+                <div class="rail-row"><span class="rail-label">Reference</span><span class="kv-val"><code>{{shortReference}}</code></span></div>
+                <div class="rail-row"><span class="rail-label">Manifest digest</span><span class="kv-val"><span class="inline-flex-cell"><code title="{{manifestDigest}}">{{shortManifestDigest}}</code> <button class="button small" type="button" data-copy-text="{{manifestDigest}}">Copy</button></span></span></div>
+                <div class="rail-row"><span class="rail-label">Registry</span><span class="kv-val"><code>/v2/</code></span></div>
+                <div class="rail-row"><span class="rail-label">Media type</span><span class="kv-val"><code>{{mediaType}}</code></span></div>
+                {{#artifactType}}<div class="rail-row"><span class="rail-label">Artifact type</span><span class="kv-val"><code>{{artifactType}}</code></span></div>{{/artifactType}}
+                {{#totalBlobSize}}<div class="rail-row"><span class="rail-label">Total blob size</span><span class="kv-val mono-small">{{totalBlobSize}}</span></div>{{/totalBlobSize}}
+                <div class="rail-row"><span class="rail-label">Tagged versions</span><span class="kv-val mono-small">{{taggedVersionCount}}</span></div>
+                <div class="rail-row"><span class="rail-label">Tags</span><span class="kv-val mono-small">{{tagCount}}</span></div>
+                <div class="rail-row"><span class="rail-label">Manifests</span><span class="kv-val mono-small">{{manifestCount}}</span></div>
+                {{#provenance.repoUrl}}<div class="rail-row"><span class="rail-label">Source repo</span><span class="kv-val"><a href="{{provenance.repoUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.repoLabel}}</a></span></div>{{/provenance.repoUrl}}
+                {{#provenance.commitUrl}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><a href="{{provenance.commitUrl}}" target="_blank" rel="noopener noreferrer" class="mono-small">{{provenance.shortCommitSha}}</a></span></div>{{/provenance.commitUrl}}
+                {{^provenance.commitUrl}}{{#provenance.commitSha}}<div class="rail-row"><span class="rail-label">Commit</span><span class="kv-val"><code>{{provenance.shortCommitSha}}</code></span></div>{{/provenance.commitSha}}{{/provenance.commitUrl}}
+                {{#provenance.buildUrl}}<div class="rail-row"><span class="rail-label">Build run</span><span class="kv-val"><a href="{{provenance.buildUrl}}" target="_blank" rel="noopener noreferrer">{{provenance.buildLabel}} &#8599;</a></span></div>{{/provenance.buildUrl}}
+                <div class="rail-row"><span class="rail-label">Credentials</span><span class="kv-val"><a href="/account/keys">API keys &rarr;</a></span></div>
+            </div>
+        </div>
+    </div>
+</div>

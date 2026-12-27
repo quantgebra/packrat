@@ -1,10 +1,12 @@
-// this lets people browse generic artifact packages with normal pages, links, and a search form.
-// the repository owns the files, and the catalog owns version ordering; the browser needs no duplicate model.
+// this lets people browse generic artifact packages with normal pages, links, and a search form: the package list,
+// the repositories page, a bundle's paginated versions overview (Level 2), and one version's detail page (Level 3).
 
 import * as path from "node:path";
 import * as express from "express";
 import {ArtifactsModule} from "@/modules/artifacts/artifacts-module";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -27,10 +29,11 @@ type ArtifactSortOptionView = {
 };
 
 // =====================================================================================================================
-// one package row on the list: the package's newest version and its total downloads.
+// one package row on the list: links to Level 2 bundle overview and Level 3 latest version detail.
 type ArtifactPackageRowView = {
     name: string;
     url: string;
+    latestVersionUrl: string;
     downloadCount: string;
     updated: string;
     publishedBy: string;
@@ -52,10 +55,11 @@ type ArtifactIndexView = {
 };
 
 // =====================================================================================================================
-// one version row on the detail page's selector and Versions tab.
+// one version row on the Level 2 Versions table and in the Level 3 header version selector.
 type ArtifactVersionRowView = {
     version: string;
     url: string;
+    provenance: ProvenanceView;
     downloadCount: string;
     barWidth: number;
     published: string;
@@ -76,6 +80,14 @@ type ArtifactFileView = {
 };
 
 // =====================================================================================================================
+// all published versions and download counts for a package on Level 2.
+type PackageOverviewData = {
+    listing: VersionListing;
+    publishedVersions: PublishedVersion[];
+    counts: PackageVersionDownloads[];
+};
+
+// =====================================================================================================================
 // the versions of a package, the one shown, its files, its build declaration, and its download counts.
 type SelectedVersionData = {
     listing: VersionListing;
@@ -87,9 +99,26 @@ type SelectedVersionData = {
 };
 
 // =====================================================================================================================
-// what views/artifacts/package.html is filled from.
+// what views/artifacts/package-versions.html (Level 2) is filled from: all versions of one artifact bundle, paginated.
+type ArtifactPackageOverviewView = {
+    name: string;
+    latestVersion: string;
+    latestVersionUrl: string;
+    latestZipUrl: string | null;
+    curlCommand: string;
+    provenance: ProvenanceView;
+    totalDownloads: string;
+    versionCount: number;
+    versionWord: string;
+    versions: ArtifactVersionRowView[];
+    pagination: PaginationView | null;
+};
+
+// =====================================================================================================================
+// what views/artifacts/package.html (Level 3) is filled from.
 type ArtifactPackageView = {
     name: string;
+    packageOverviewUrl: string;
     version: string;
     isLatest: boolean;
     published: string;
@@ -118,7 +147,7 @@ type ArtifactSortablePackage = {
 };
 
 // =====================================================================================================================
-// the generic-artifact browser pages: the package list, the repositories page, and one package's files.
+// the generic-artifact browser pages: the package list, the repositories page, bundle overview, and bundle version detail.
 export class ArtifactPageController {
 
     // =================================================================================================================
@@ -136,6 +165,18 @@ export class ArtifactPageController {
         else {
             result = `${(size / (1024 * 1024)).toFixed(1)} MB`;
         }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static packageOverviewUrl(name: string): string {
+        const result: string = `/artifacts-ui/package/${encodeURIComponent(name)}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static versionDetailUrl(name: string, version: string): string {
+        const result: string = `/artifacts-ui/package/${encodeURIComponent(name)}/version/${encodeURIComponent(version)}`;
         return result;
     }
 
@@ -188,6 +229,34 @@ export class ArtifactPageController {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    private static versionRows(
+        name: string,
+        versions: readonly string[],
+        selectedVersion: string | null,
+        publishedByVersion: Map<string, PublishedVersion>,
+        countsByVersion: Map<string, PackageVersionDownloads>,
+        maxDownloads: number,
+    ): ArtifactVersionRowView[] {
+        const result: ArtifactVersionRowView[] = versions.map((entry, index) => {
+            const meta: PublishedVersion | undefined = publishedByVersion.get(entry);
+            const entryDownloads: number = countsByVersion.get(entry)?.downloadCount ?? 0;
+            const row: ArtifactVersionRowView = {
+                version: entry,
+                url: ArtifactPageController.versionDetailUrl(name, entry),
+                provenance: provenanceViewModule.formatProvenance(meta?.source),
+                downloadCount: entryDownloads.toLocaleString("en-US"),
+                barWidth: maxDownloads > 0 ? Math.max(3, Math.round(entryDownloads / maxDownloads * 100)) : 0,
+                published: meta !== undefined ? meta.publishedAt.toISOString().slice(0, 10) : "—",
+                publishedBy: meta?.publishedBy || "—",
+                isCurrent: selectedVersion !== null && entry === selectedVersion,
+                isLatest: index === 0,
+            };
+            return row;
+        });
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================
@@ -205,7 +274,9 @@ export class ArtifactPageController {
     private readonly downloadStats: DownloadStats;
     // the package list template.
     private readonly indexTemplate: PageTemplate<ArtifactIndexView>;
-    // the package page template.
+    // the Level 2 bundle overview (all versions) template.
+    private readonly packageOverviewTemplate: PageTemplate<ArtifactPackageOverviewView>;
+    // the Level 3 single version page template.
     private readonly packageTemplate: PageTemplate<ArtifactPackageView>;
     // the repositories page template.
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
@@ -226,6 +297,7 @@ export class ArtifactPageController {
         this.pageRenderer = pageRenderer;
         this.downloadStats = downloadStats;
         this.indexTemplate = pageRenderer.template<ArtifactIndexView>("artifacts/index.html");
+        this.packageOverviewTemplate = pageRenderer.template<ArtifactPackageOverviewView>("artifacts/package-versions.html");
         this.packageTemplate = pageRenderer.template<ArtifactPackageView>("artifacts/package.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
     }
@@ -233,89 +305,11 @@ export class ArtifactPageController {
     // -----------------------------------------------------------------------------------------------------------------
     createRouter(): express.Router {
         const result: express.Router = express.Router();
-        result.get("/artifacts-ui", this.authController.requireBrowserUser.bind(this.authController), this.index.bind(this));
-        result.get("/artifacts-ui/repositories", this.authController.requireBrowserUser.bind(this.authController), this.repositoriesPage.bind(this));
-        result.get("/artifacts-ui/package/:name", this.authController.requireBrowserUser.bind(this.authController), this.package.bind(this));
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // read the repository's download sums, leaving every count at zero when the counter store is unavailable.
-    private async repositoryCounts(entityManager: EntityManager): Promise<RepositoryVersionDownloads[]> {
-        let result: RepositoryVersionDownloads[];
-        try {
-            result = await this.downloadStats.countsForRepository(entityManager, ArtifactsModule.mount);
-        }
-        catch {
-            result = [];
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // read one package's download sums, leaving every count at zero when the counter store is unavailable.
-    private async packageCounts(entityManager: EntityManager, name: string): Promise<PackageVersionDownloads[]> {
-        let result: PackageVersionDownloads[];
-        try {
-            result = await this.downloadStats.countsForPackage(entityManager, ArtifactsModule.mount, name);
-        }
-        catch {
-            result = [];
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // the rows of the published packages whose names contain the search text, read in the request's transaction.
-    private async packageRows(entityManager: EntityManager, query: string, activeSort: string): Promise<ArtifactPackageRowView[]> {
-        const packageNames: string[] = await this.artifactRepository.packageNames(entityManager);
-        const counts: RepositoryVersionDownloads[] = await this.repositoryCounts(entityManager);
-        const downloadsByPackage: Map<string, number> = new Map();
-        for (const count of counts) {
-            downloadsByPackage.set(count.packageName, (downloadsByPackage.get(count.packageName) ?? 0) + count.downloadCount);
-        }
-        const names: string[] = packageNames.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
-        const versionsByPackage: Map<string, PublishedVersion[]> = await this.artifactRepository.versionsByPackage(entityManager, names);
-        const sortable: ArtifactSortablePackage[] = names.map((name) => {
-            const versions: PublishedVersion[] = versionsByPackage.get(name) ?? [];
-            return {
-                name,
-                latest: versions[versions.length - 1],
-                totalDownloads: downloadsByPackage.get(name) ?? 0,
-            };
-        });
-        if (activeSort === "name") {
-            sortable.sort((left, right) => left.name.localeCompare(right.name));
-        }
-        else if (activeSort === "downloads") {
-            sortable.sort((left, right) => right.totalDownloads - left.totalDownloads || left.name.localeCompare(right.name));
-        }
-        else {
-            sortable.sort((left, right) => {
-                const leftTime: number = left.latest?.publishedAt.getTime() ?? 0;
-                const rightTime: number = right.latest?.publishedAt.getTime() ?? 0;
-                return rightTime - leftTime || left.name.localeCompare(right.name);
-            });
-        }
-        const result: ArtifactPackageRowView[] = sortable.map((entry) => {
-            const latest: PublishedVersion | undefined = entry.latest;
-            const latestVersion: string = latest !== undefined ? latest.version : "";
-            const updated: string = latest !== undefined ? latest.publishedAt.toISOString().slice(0, 10) : "unknown";
-            const publishedBy: string = latest?.publishedBy || "—";
-            const zipUrl: string | null = latest !== undefined
-                ? `${ArtifactsModule.mount.path}/packages/${encodeURIComponent(entry.name)}/versions/${encodeURIComponent(latest.version)}/artifacts.zip`
-                : null;
-            const row: ArtifactPackageRowView = {
-                name: entry.name,
-                url: `/artifacts-ui/package/${encodeURIComponent(entry.name)}`,
-                downloadCount: entry.totalDownloads.toLocaleString("en-US"),
-                updated,
-                publishedBy,
-                latest: latestVersion,
-                zipUrl,
-            };
-            return row;
-        });
+        const browser: express.RequestHandler = this.authController.requireBrowserUser.bind(this.authController);
+        result.get("/artifacts-ui", browser, this.index.bind(this));
+        result.get("/artifacts-ui/repositories", browser, this.repositoriesPage.bind(this));
+        result.get("/artifacts-ui/package/:name/version/:version", browser, this.packageVersion.bind(this));
+        result.get("/artifacts-ui/package/:name", browser, this.package.bind(this));
         return result;
     }
 
@@ -362,6 +356,78 @@ export class ArtifactPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // the rows of the published packages whose names contain the search text, read in the request's transaction.
+    private async packageRows(entityManager: EntityManager, query: string, activeSort: string): Promise<ArtifactPackageRowView[]> {
+        const packageNames: string[] = await this.artifactRepository.packageNames(entityManager);
+        const counts: RepositoryVersionDownloads[] = await this.repositoryCounts(entityManager);
+        const downloadsByPackage: Map<string, number> = new Map();
+        for (const count of counts) {
+            downloadsByPackage.set(count.packageName, (downloadsByPackage.get(count.packageName) ?? 0) + count.downloadCount);
+        }
+        const names: string[] = packageNames.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+        const versionsByPackage: Map<string, PublishedVersion[]> = await this.artifactRepository.versionsByPackage(entityManager, names);
+        const sortable: ArtifactSortablePackage[] = names.map((name) => {
+            const versions: PublishedVersion[] = versionsByPackage.get(name) ?? [];
+            return {
+                name,
+                latest: versions[versions.length - 1],
+                totalDownloads: downloadsByPackage.get(name) ?? 0,
+            };
+        });
+        if (activeSort === "name") {
+            sortable.sort((left, right) => left.name.localeCompare(right.name));
+        }
+        else if (activeSort === "downloads") {
+            sortable.sort((left, right) => right.totalDownloads - left.totalDownloads || left.name.localeCompare(right.name));
+        }
+        else {
+            sortable.sort((left, right) => {
+                const leftTime: number = left.latest?.publishedAt.getTime() ?? 0;
+                const rightTime: number = right.latest?.publishedAt.getTime() ?? 0;
+                return rightTime - leftTime || left.name.localeCompare(right.name);
+            });
+        }
+        const result: ArtifactPackageRowView[] = sortable.map((entry) => {
+            const latest: PublishedVersion | undefined = entry.latest;
+            const latestVersion: string = latest !== undefined ? latest.version : "";
+            const updated: string = latest !== undefined ? latest.publishedAt.toISOString().slice(0, 10) : "unknown";
+            const publishedBy: string = latest?.publishedBy || "—";
+            const overviewUrl: string = ArtifactPageController.packageOverviewUrl(entry.name);
+            const latestVersionUrl: string = latest !== undefined
+                ? ArtifactPageController.versionDetailUrl(entry.name, latest.version)
+                : overviewUrl;
+            const zipUrl: string | null = latest !== undefined
+                ? `${ArtifactsModule.mount.path}/packages/${encodeURIComponent(entry.name)}/versions/${encodeURIComponent(latest.version)}/artifacts.zip`
+                : null;
+            const row: ArtifactPackageRowView = {
+                name: entry.name,
+                url: overviewUrl,
+                latestVersionUrl,
+                downloadCount: entry.totalDownloads.toLocaleString("en-US"),
+                updated,
+                publishedBy,
+                latest: latestVersion,
+                zipUrl,
+            };
+            return row;
+        });
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // read the repository's download sums, leaving every count at zero when the counter store is unavailable.
+    private async repositoryCounts(entityManager: EntityManager): Promise<RepositoryVersionDownloads[]> {
+        let result: RepositoryVersionDownloads[];
+        try {
+            result = await this.downloadStats.countsForRepository(entityManager, ArtifactsModule.mount);
+        }
+        catch {
+            result = [];
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // list the module's single repository; artifact repositories are fixed by the module configuration.
     private repositoriesPage(req: express.Request, res: express.Response): void {
         const content: string = this.repositoriesTemplate.render({
@@ -388,13 +454,250 @@ export class ArtifactPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the package's versions and the files of the one asked for, or of the first when none is asked for; null when that
-    // version is not published. It reads in the request's transaction.
-    private async selectedVersion(entityManager: EntityManager, name: string, wanted: string | null): Promise<SelectedVersionData | null> {
+    // serve Level 2 (/artifacts-ui/package/:name) or delegate to Level 3 when ?version= is explicitly provided.
+    private async package(req: express.Request, res: express.Response): Promise<void> {
+        const name: string = routeParams.routeParam(req, "name");
+        if (!pathSegments.isSafeSegment(name)) {
+            res.status(400).send("Invalid package name.");
+        }
+        else if (typeof req.query.version === "string") {
+            await this.renderVersionPage(req, res, name, req.query.version.trim());
+        }
+        else {
+            await this.renderPackageOverview(req, res, name);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serve Level 3 (/artifacts-ui/package/:name/version/:version) for one specific bundle version.
+    private async packageVersion(req: express.Request, res: express.Response): Promise<void> {
+        const name: string = routeParams.routeParam(req, "name");
+        const version: string = routeParams.routeParam(req, "version").trim();
+        if (!pathSegments.isSafeSegment(name)) {
+            res.status(400).send("Invalid package name.");
+        }
+        else {
+            await this.renderVersionPage(req, res, name, version);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 2 (/artifacts-ui/package/:name): paginated table of all versions of an artifact bundle.
+    private async renderPackageOverview(req: express.Request, res: express.Response, name: string): Promise<void> {
+        try {
+            const overview: PackageOverviewData | null = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.readPackageOverview(entityManager, name),
+            );
+            if (overview === null) {
+                res.status(404).send("Package version not found.");
+            }
+            else {
+                const latestVersion: string = overview.listing.versions[0];
+                const publishedByVersion: Map<string, PublishedVersion> = new Map(
+                    overview.publishedVersions.map((entry) => [entry.version, entry]),
+                );
+                const countsByVersion: Map<string, PackageVersionDownloads> = new Map(
+                    overview.counts.map((entry) => [entry.version, entry]),
+                );
+                const totalDownloads: number = overview.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+                const maxDownloads: number = Math.max(0, ...overview.counts.map((entry) => entry.downloadCount));
+                const latestPublished: PublishedVersion | undefined = publishedByVersion.get(latestVersion);
+                const provenance: ProvenanceView = provenanceViewModule.formatProvenance(latestPublished?.source);
+                const overviewUrl: string = ArtifactPageController.packageOverviewUrl(name);
+                const latestZipUrl: string = `${ArtifactsModule.mount.path}/packages/${encodeURIComponent(name)}/versions/${encodeURIComponent(latestVersion)}/artifacts.zip`;
+                const fullZipUrl: string = `${requestOrigin.originOf(req)}${latestZipUrl}`;
+                const allRows: ArtifactVersionRowView[] = ArtifactPageController.versionRows(
+                    name,
+                    overview.listing.versions,
+                    null,
+                    publishedByVersion,
+                    countsByVersion,
+                    maxDownloads,
+                );
+                const paginated: PaginatedSlice<ArtifactVersionRowView> = paginationViewModule.paginateItems(
+                    allRows,
+                    req.query.page,
+                    paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                    "version",
+                    "versions",
+                    (page: number): string => (page > 1 ? `${overviewUrl}?page=${page}` : overviewUrl),
+                );
+                const content: string = this.packageOverviewTemplate.render({
+                    name,
+                    latestVersion,
+                    latestVersionUrl: ArtifactPageController.versionDetailUrl(name, latestVersion),
+                    latestZipUrl,
+                    curlCommand: `curl -fLO --user token:YOUR_PERSONAL_API_KEY "${fullZipUrl}"`,
+                    provenance,
+                    totalDownloads: totalDownloads.toLocaleString("en-US"),
+                    versionCount: overview.listing.versions.length,
+                    versionWord: overview.listing.versions.length === 1 ? "version" : "versions",
+                    versions: paginated.items,
+                    pagination: paginated.pagination,
+                });
+                res.type("html").send(
+                    this.pageRenderer.page({
+                        title: name,
+                        content,
+                        actor: req.auth,
+                        current: {
+                            moduleName: ArtifactsModule.mount.moduleName,
+                            repositoryName: ArtifactsModule.mount.repositoryName,
+                        },
+                        breadcrumbs: [
+                            {
+                                label: "Artifacts",
+                                url: "/artifacts-ui",
+                            },
+                            {label: name},
+                        ],
+                    }),
+                );
+            }
+        }
+        catch {
+            res.status(500).send("Unable to read this package.");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 3 (/artifacts-ui/package/:name/version/:version): single bundle version detail page.
+    private async renderVersionPage(
+        req: express.Request,
+        res: express.Response,
+        name: string,
+        wantedVersion: string,
+    ): Promise<void> {
+        try {
+            const selected: SelectedVersionData | null = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.selectedVersion(entityManager, name, wantedVersion),
+            );
+            if (selected === null) {
+                res.status(404).send("Package version not found.");
+            }
+            else {
+                const listing: VersionListing = selected.listing;
+                const version: string = selected.version;
+                const base: string = `${ArtifactsModule.mount.path}/packages/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`;
+                const zipUrl: string = `${base}/artifacts.zip`;
+                const buildInfoUrl: string = `${base}/buildinfo`;
+                const publishedByVersion: Map<string, PublishedVersion> = new Map(
+                    selected.publishedVersions.map((entry) => [entry.version, entry]),
+                );
+                const countsByVersion: Map<string, PackageVersionDownloads> = new Map(
+                    selected.counts.map((entry) => [entry.version, entry]),
+                );
+                const selectedPublished: PublishedVersion | undefined = publishedByVersion.get(version);
+                const selectedCounts: PackageVersionDownloads | undefined = countsByVersion.get(version);
+                const countsByFile: Map<string, number> = new Map(
+                    (selectedCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]),
+                );
+                const totalDownloads: number = selected.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+                const maxDownloads: number = Math.max(0, ...selected.counts.map((entry) => entry.downloadCount));
+                const totalBytes: number = selected.files.reduce((sum, file) => sum + file.size, 0);
+                const versions: ArtifactVersionRowView[] = ArtifactPageController.versionRows(
+                    name,
+                    listing.versions,
+                    version,
+                    publishedByVersion,
+                    countsByVersion,
+                    maxDownloads,
+                );
+                const files: ArtifactFileView[] = selected.files.map((file) => {
+                    const fileName: string = path.posix.basename(file.path);
+                    const item: ArtifactFileView = {
+                        name: fileName,
+                        url: `${base}/artifacts/${encodeURIComponent(fileName)}`,
+                        sizeText: ArtifactPageController.formatSize(file.size),
+                        sha256: file.sha256,
+                        shortSha256: `${file.sha256.slice(0, 12)}…${file.sha256.slice(-4)}`,
+                        downloadCount: (countsByFile.get(fileName) ?? 0).toLocaleString("en-US"),
+                    };
+                    return item;
+                });
+                const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selectedPublished?.source);
+                const fullZipUrl: string = `${requestOrigin.originOf(req)}${zipUrl}`;
+                const overviewUrl: string = ArtifactPageController.packageOverviewUrl(name);
+                const content: string = this.packageTemplate.render({
+                    name,
+                    packageOverviewUrl: overviewUrl,
+                    version,
+                    isLatest: listing.versions[0] === version,
+                    published: selectedPublished !== undefined ? selectedPublished.publishedAt.toISOString().slice(0, 10) : "—",
+                    publishedBy: selectedPublished?.publishedBy || null,
+                    githubRepo: provenance.repoUrl,
+                    shortCommit: provenance.shortCommitSha,
+                    provenance,
+                    totalDownloads: totalDownloads.toLocaleString("en-US"),
+                    versionDownloads: (selectedCounts?.downloadCount ?? 0).toLocaleString("en-US"),
+                    totalSizeText: ArtifactPageController.formatSize(totalBytes),
+                    curlCommand: `curl -fLO --user token:YOUR_PERSONAL_API_KEY "${fullZipUrl}"`,
+                    versions,
+                    versionCount: versions.length,
+                    files,
+                    fileCount: files.length,
+                    zipUrl,
+                    buildInfoUrl,
+                    buildInfoPretty: ArtifactPageController.prettyBuildInfo(selected.buildInfoJson),
+                });
+                res.type("html").send(
+                    this.pageRenderer.page({
+                        title: `${name} ${version}`,
+                        content,
+                        actor: req.auth,
+                        current: {
+                            moduleName: ArtifactsModule.mount.moduleName,
+                            repositoryName: ArtifactsModule.mount.repositoryName,
+                        },
+                        breadcrumbs: [
+                            {
+                                label: "Artifacts",
+                                url: "/artifacts-ui",
+                            },
+                            {
+                                label: name,
+                                url: overviewUrl,
+                            },
+                            {label: version},
+                        ],
+                    }),
+                );
+            }
+        }
+        catch {
+            res.status(500).send("Unable to read this package.");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // read all published versions and download counts for Level 2 bundle overview.
+    private async readPackageOverview(entityManager: EntityManager, name: string): Promise<PackageOverviewData | null> {
+        let result: PackageOverviewData | null = null;
+        const listing: VersionListing = await this.artifactCatalog.listVersions(entityManager, name);
+        if (listing.versions.length > 0) {
+            const versionsByPackage: Map<string, PublishedVersion[]> = await this.artifactRepository.versionsByPackage(
+                entityManager,
+                [name],
+            );
+            result = {
+                listing,
+                publishedVersions: versionsByPackage.get(name) ?? [],
+                counts: await this.packageCounts(entityManager, name),
+            };
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // read one requested version's files, buildinfo.json, and download sums in the request's transaction.
+    private async selectedVersion(
+        entityManager: EntityManager,
+        name: string,
+        wanted: string,
+    ): Promise<SelectedVersionData | null> {
         let result: SelectedVersionData | null = null;
         const listing: VersionListing = await this.artifactCatalog.listVersions(entityManager, name);
-        const version: string | undefined = wanted ?? listing.versions[0];
-        const isPublished: boolean = version !== undefined && listing.versions.includes(version);
+        const isPublished: boolean = wanted.length > 0 && listing.versions.includes(wanted);
         if (isPublished) {
             const versionsByPackage: Map<string, PublishedVersion[]> = await this.artifactRepository.versionsByPackage(
                 entityManager,
@@ -403,9 +706,9 @@ export class ArtifactPageController {
             result = {
                 listing,
                 publishedVersions: versionsByPackage.get(name) ?? [],
-                version: version!,
-                files: await this.artifactRepository.listArtifactFiles(entityManager, name, version!),
-                buildInfoJson: await this.artifactRepository.readBuildInfoJson(entityManager, name, version!),
+                version: wanted,
+                files: await this.artifactRepository.listArtifactFiles(entityManager, name, wanted),
+                buildInfoJson: await this.artifactRepository.readBuildInfoJson(entityManager, name, wanted),
                 counts: await this.packageCounts(entityManager, name),
             };
         }
@@ -413,114 +716,15 @@ export class ArtifactPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // show server-ordered versions, files with sizes and hashes, and build provenance in the Smart Workbench layout.
-    private async package(req: express.Request, res: express.Response): Promise<void> {
-        const name: string = routeParams.routeParam(req, "name");
-        if (pathSegments.isSafeSegment(name)) {
-            try {
-                const wanted: string | null = typeof req.query.version === "string" ? req.query.version : null;
-                const selected: SelectedVersionData | null = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                    (entityManager: EntityManager) => this.selectedVersion(entityManager, name, wanted),
-                );
-                if (selected !== null) {
-                    const listing: VersionListing = selected.listing;
-                    const version: string = selected.version;
-                    const base: string = `${ArtifactsModule.mount.path}/packages/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`;
-                    const zipUrl: string = `${base}/artifacts.zip`;
-                    const buildInfoUrl: string = `${base}/buildinfo`;
-                    const publishedByVersion: Map<string, PublishedVersion> = new Map(
-                        selected.publishedVersions.map((entry) => [entry.version, entry]),
-                    );
-                    const countsByVersion: Map<string, PackageVersionDownloads> = new Map(
-                        selected.counts.map((entry) => [entry.version, entry]),
-                    );
-                    const selectedPublished: PublishedVersion | undefined = publishedByVersion.get(version);
-                    const selectedCounts: PackageVersionDownloads | undefined = countsByVersion.get(version);
-                    const countsByFile: Map<string, number> = new Map(
-                        (selectedCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]),
-                    );
-                    const totalDownloads: number = selected.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
-                    const maxDownloads: number = Math.max(0, ...selected.counts.map((entry) => entry.downloadCount));
-                    const totalBytes: number = selected.files.reduce((sum, file) => sum + file.size, 0);
-                    const versions: ArtifactVersionRowView[] = listing.versions.map((entry, index) => {
-                        const meta: PublishedVersion | undefined = publishedByVersion.get(entry);
-                        const entryDownloads: number = countsByVersion.get(entry)?.downloadCount ?? 0;
-                        const row: ArtifactVersionRowView = {
-                            version: entry,
-                            url: `/artifacts-ui/package/${encodeURIComponent(name)}?version=${encodeURIComponent(entry)}`,
-                            downloadCount: entryDownloads.toLocaleString("en-US"),
-                            barWidth: maxDownloads > 0 ? Math.max(3, Math.round(entryDownloads / maxDownloads * 100)) : 0,
-                            published: meta !== undefined ? meta.publishedAt.toISOString().slice(0, 10) : "—",
-                            publishedBy: meta?.publishedBy || "—",
-                            isCurrent: entry === version,
-                            isLatest: index === 0,
-                        };
-                        return row;
-                    });
-                    const files: ArtifactFileView[] = selected.files.map((file) => {
-                        const fileName: string = path.posix.basename(file.path);
-                        const item: ArtifactFileView = {
-                            name: fileName,
-                            url: `${base}/artifacts/${encodeURIComponent(fileName)}`,
-                            sizeText: ArtifactPageController.formatSize(file.size),
-                            sha256: file.sha256,
-                            shortSha256: `${file.sha256.slice(0, 12)}…${file.sha256.slice(-4)}`,
-                            downloadCount: (countsByFile.get(fileName) ?? 0).toLocaleString("en-US"),
-                        };
-                        return item;
-                    });
-                    const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selectedPublished?.source);
-                    const fullZipUrl: string = `${requestOrigin.originOf(req)}${zipUrl}`;
-                    const content: string = this.packageTemplate.render({
-                        name,
-                        version,
-                        isLatest: listing.versions[0] === version,
-                        published: selectedPublished !== undefined ? selectedPublished.publishedAt.toISOString().slice(0, 10) : "—",
-                        publishedBy: selectedPublished?.publishedBy || null,
-                        githubRepo: provenance.repoUrl,
-                        shortCommit: provenance.shortCommitSha,
-                        provenance,
-                        totalDownloads: totalDownloads.toLocaleString("en-US"),
-                        versionDownloads: (selectedCounts?.downloadCount ?? 0).toLocaleString("en-US"),
-                        totalSizeText: ArtifactPageController.formatSize(totalBytes),
-                        curlCommand: `curl -fLO --user token:YOUR_PERSONAL_API_KEY "${fullZipUrl}"`,
-                        versions,
-                        versionCount: versions.length,
-                        files,
-                        fileCount: files.length,
-                        zipUrl,
-                        buildInfoUrl,
-                        buildInfoPretty: ArtifactPageController.prettyBuildInfo(selected.buildInfoJson),
-                    });
-                    res.type("html").send(
-                        this.pageRenderer.page({
-                            title: name,
-                            content,
-                            actor: req.auth,
-                            current: {
-                                moduleName: ArtifactsModule.mount.moduleName,
-                                repositoryName: ArtifactsModule.mount.repositoryName,
-                            },
-                            breadcrumbs: [
-                                {
-                                    label: "Artifacts",
-                                    url: "/artifacts-ui",
-                                },
-                                {label: name},
-                            ],
-                        }),
-                    );
-                }
-                else {
-                    res.status(404).send("Package version not found.");
-                }
-            }
-            catch {
-                res.status(500).send("Unable to read this package.");
-            }
+    // read one package's download sums, leaving every count at zero when the counter store is unavailable.
+    private async packageCounts(entityManager: EntityManager, name: string): Promise<PackageVersionDownloads[]> {
+        let result: PackageVersionDownloads[];
+        try {
+            result = await this.downloadStats.countsForPackage(entityManager, ArtifactsModule.mount, name);
         }
-        else {
-            res.status(400).send("Invalid package name.");
+        catch {
+            result = [];
         }
+        return result;
     }
 }

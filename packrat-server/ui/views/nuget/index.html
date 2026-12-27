@@ -69,7 +69,7 @@
                     {{#description}}<div class="pkg-summary-line">{{description}}</div>{{/description}}
                     {{#hasTags}}<div class="package-tags">{{#tags}}<span class="tag">{{.}}</span>{{/tags}}</div>{{/hasTags}}
                 </td>
-                <td class="nowrap-cell"><span class="badge">{{latest}}</span></td>
+                <td class="nowrap-cell"><a class="badge badge-link" href="{{latestVersionUrl}}">{{latest}}</a></td>
                 <td class="mono-small nowrap-cell">{{updated}}</td>
                 <td class="mono-small">{{#authors}}{{authors}}{{/authors}}{{^authors}}&mdash;{{/authors}}</td>
                 <td class="cell-right mono-small"><strong>{{downloadCount}}</strong></td>

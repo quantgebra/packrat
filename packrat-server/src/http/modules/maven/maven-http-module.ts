@@ -96,8 +96,8 @@ export class MavenHttpModule implements HttpModule {
                 const publishedAt: Date = Number.isNaN(parsedDate.getTime()) ? new Date(0) : parsedDate;
                 const packageUrl: string = `/maven-ui/package/${encodeURIComponent(repositoryName)}`
                     + `/${encodeURIComponent(entry.coordinates.groupId)}`
-                    + `/${encodeURIComponent(entry.coordinates.artifactId)}`
-                    + `/${encodeURIComponent(entry.coordinates.version)}`;
+                    + `/${encodeURIComponent(entry.coordinates.artifactId)}`;
+                const versionUrl: string = `${packageUrl}/${encodeURIComponent(entry.coordinates.version)}`;
                 packages.push({
                     moduleName: "maven",
                     mountLabel: `maven/${repositoryName}`,
@@ -105,6 +105,7 @@ export class MavenHttpModule implements HttpModule {
                     version: entry.coordinates.version,
                     summary: entry.description,
                     url: packageUrl,
+                    versionUrl,
                     publishedAt,
                     publishedBy: entry.createdBy || null,
                     commitSha: entry.githubCommit,

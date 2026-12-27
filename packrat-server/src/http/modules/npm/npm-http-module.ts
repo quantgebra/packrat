@@ -2,6 +2,7 @@
 // /npm/main, and the same registry under each transaction's upload URL, where a publish is staged.
 
 import type {EntityManager} from "@mikro-orm/sql";
+import type {TransactionSource} from "@/core/transactions/transaction";
 import {NpmModule} from "@/modules/npm/npm-module";
 import {NpmPackageName} from "@/modules/npm/npm-package-name";
 import {NpmVersion} from "@/modules/npm/npm-version";
@@ -83,6 +84,7 @@ export class NpmHttpModule implements HttpModule {
                 (candidate) => candidate.version.text === latestVersion?.text,
             );
             if (latestRelease !== undefined) {
+                const effectiveSource: TransactionSource = latestRelease.effectiveSource();
                 packages.push({
                     moduleName: NpmModule.mount.moduleName,
                     mountLabel: `npm/${NpmModule.mount.repositoryName}`,
@@ -90,10 +92,11 @@ export class NpmHttpModule implements HttpModule {
                     version: latestRelease.version.text,
                     summary: latestRelease.manifest.description ?? null,
                     url: `/npm-ui/package/${latestRelease.packageName.fullName}`,
+                    versionUrl: `/npm-ui/package/${latestRelease.packageName.fullName}/version/${encodeURIComponent(latestRelease.version.text)}`,
                     publishedAt: latestRelease.published.publishedAt,
                     publishedBy: latestRelease.published.publishedBy || null,
-                    commitSha: latestRelease.published.source.githubCommit ?? null,
-                    source: latestRelease.published.source,
+                    commitSha: effectiveSource.githubCommit ?? null,
+                    source: effectiveSource,
                 });
             }
         }

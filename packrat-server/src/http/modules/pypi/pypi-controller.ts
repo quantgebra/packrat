@@ -394,9 +394,50 @@ export class PypiController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // show all release files and allow withdrawals only for the owner or a signed-in administrator.
+    // serve Level 2 (/pypi-ui/project/:project) or delegate to Level 3 when ?version= is explicitly provided.
     private async browserProject(req: Request, res: Response): Promise<void> {
         const project: PypiProject = new PypiProject(routeParams.routeParam(req, "project"));
+        if (typeof req.query.version === "string") {
+            await this.renderProjectVersion(req, res, project, req.query.version.trim());
+        }
+        else {
+            const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.browserProjectPage(entityManager, project),
+            );
+            if (read.releases.length === 0) {
+                throw new PypiHttpError(404, "package_not_found");
+            }
+            const canWithdraw: boolean = PypiController.canWithdraw(req.auth!, project);
+            res.type("html").send(this.pypiView.browserProjectOverview(
+                project,
+                read.releases,
+                req.auth!,
+                this.baseUrl(req),
+                canWithdraw,
+                read.counts,
+                req.loginSession?.csrfToken ?? "",
+                read.publishedVersions,
+                req.query.page,
+            ));
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serve Level 3 (/pypi-ui/project/:project/version/:version) for one specific Python release.
+    private async browserProjectVersion(req: Request, res: Response): Promise<void> {
+        const project: PypiProject = new PypiProject(routeParams.routeParam(req, "project"));
+        const requestedVersion: string = routeParams.routeParam(req, "version").trim();
+        await this.renderProjectVersion(req, res, project, requestedVersion);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 3 release detail page for one Python version.
+    private async renderProjectVersion(
+        req: Request,
+        res: Response,
+        project: PypiProject,
+        requestedVersion: string,
+    ): Promise<void> {
         const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
             (entityManager: EntityManager) => this.browserProjectPage(entityManager, project),
         );
@@ -404,21 +445,13 @@ export class PypiController {
         if (releases.length === 0) {
             throw new PypiHttpError(404, "package_not_found");
         }
-        const requestedVersion: string | null = typeof req.query.version === "string" ? req.query.version : null;
-        let selected: PypiRelease | undefined;
-        if (requestedVersion !== null) {
-            selected = releases.find(
-                (release) => release.version.value === requestedVersion || release.version.key === requestedVersion,
-            );
-        }
-        else {
-            selected = PypiView.featured(releases);
-        }
+        const selected: PypiRelease | undefined = releases.find(
+            (release) => release.version.value === requestedVersion || release.version.key === requestedVersion,
+        );
         if (selected === undefined) {
             throw new PypiHttpError(404, "package_not_found");
         }
         const canWithdraw: boolean = PypiController.canWithdraw(req.auth!, project);
-        const counts: PackageVersionDownloads[] = read.counts;
         const selectedPublished: PublishedVersion | undefined = read.publishedVersions.get(selected.version.key);
         res.type("html").send(this.pypiView.browserProject(
             project,
@@ -427,8 +460,9 @@ export class PypiController {
             req.auth!,
             this.baseUrl(req),
             canWithdraw,
-            counts,
+            read.counts,
             req.loginSession?.csrfToken ?? "",
+            read.publishedVersions,
             selectedPublished?.source,
         ));
     }
@@ -498,6 +532,7 @@ export class PypiController {
         result.get("/pypi-ui", browser, this.endpoint(this.browserIndex));
         result.get("/pypi-ui/repositories", browser, this.endpoint(this.repositoriesPage));
         result.get("/pypi-ui/how-to-use", browser, this.endpoint(this.help));
+        result.get("/pypi-ui/project/:project/version/:version", browser, this.endpoint(this.browserProjectVersion));
         result.get("/pypi-ui/project/:project", browser, this.endpoint(this.browserProject));
         result.post("/pypi-ui/project/:project/:version/withdraw", browser, express.urlencoded({
             extended: false,

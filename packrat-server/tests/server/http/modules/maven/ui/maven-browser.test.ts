@@ -86,10 +86,12 @@ describe("simple package pages", () => {
         await publish("4.0-build-2");
         const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(main.httpServer.application);
         const listing: request.Response = await browser.get("/maven-ui").expect(200);
-        // one row per artifact; the row links the newest version and displays its latest badge.
+        // one row per artifact; the row links Level 2 overview and displays a clickable Level 3 latest badge.
         expect(listing.text).toContain("com.example:demo");
-        expect(listing.text).toContain('href="/maven-ui/package/releases/com.example/demo/4.0-build-10"');
-        expect(listing.text).toContain('<span class="badge">4.0-build-10</span>');
+        expect(listing.text).toContain('href="/maven-ui/package/releases/com.example/demo"');
+        expect(listing.text).toContain(
+            '<a class="badge badge-link" href="/maven-ui/package/releases/com.example/demo/4.0-build-10">4.0-build-10</a>',
+        );
         expect(listing.text).toContain("connection-bar");
         const page: request.Response = await browser.get("/maven-ui/package/releases/com.example/demo/4.0-build-10").expect(200);
         expect(page.text).toContain("build 10");
@@ -132,7 +134,9 @@ describe("simple package pages", () => {
         const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(main.httpServer.application);
         const list: request.Response = await browser.get("/maven-ui?q=demo").expect(200);
         expect(list.text).toContain("com.example:demo");
-        expect(list.text).toContain('<span class="badge">2.0.0</span>');
+        expect(list.text).toContain(
+            '<a class="badge badge-link" href="/maven-ui/package/releases/com.example/demo/2.0.0">2.0.0</a>',
+        );
         expect(list.text).not.toContain("maven-browser-page.js");
         expect((await browser.get("/maven-ui?q=missing")).text).toContain("No packages found");
         const page: request.Response = await browser.get("/maven-ui/package/releases/com.example/demo/1.0.0").expect(200);
@@ -140,12 +144,16 @@ describe("simple package pages", () => {
         expect(page.text).toContain("&lt;script&gt;");
         expect(page.text).not.toContain("<script>alert");
         expect(page.text).toContain("&lt;dependency&gt;");
-        // the removed query-parameter URL stays gone; version deep links remain canonical.
+        expect(page.text).not.toContain("versions-table");
+        // the removed query-parameter URL stays gone; Level 2 renders all versions and Level 3 renders one release.
         await browser.get("/maven-ui/package?coordinate=com.example:demo:1.0.0").expect(404);
         await browser.get("/maven-ui/package?repository=snapshots&coordinate=com.example:demo:1.0.0").expect(404);
         await browser.get("/maven-ui/package?coordinate=missing").expect(404);
         await browser.get("/maven-ui/package/releases/com.example/demo/9.9.9").expect(404);
-        await browser.get("/maven-ui/package/releases/com.example/demo").expect(302).expect("Location", "/maven-ui/package/releases/com.example/demo/2.0.0");
+        const overviewPage: request.Response = await browser.get("/maven-ui/package/releases/com.example/demo").expect(200);
+        expect(overviewPage.text).toContain("versions-table");
+        expect(overviewPage.text).toContain('href="/maven-ui/package/releases/com.example/demo/2.0.0"');
+        expect(overviewPage.text).toContain('href="/maven-ui/package/releases/com.example/demo/1.0.0"');
         const guide: request.Response = await browser.get("/maven-ui/how-to-use").expect(200);
         expect(guide.text).toContain("Uploading Maven Releases to PackRat");
         expect(guide.text).toContain("flatten-maven-plugin");
@@ -198,7 +206,7 @@ describe("simple package pages", () => {
         // the result row shows the download total, the latest version badge, and the tag chips.
         const listed: request.Response = await browser.get("/nuget-ui").expect(200);
         expect(listed.text).toContain('<td class="cell-right mono-small"><strong>2</strong></td>');
-        expect(listed.text).toContain('<span class="badge">1.0.0</span>');
+        expect(listed.text).toContain('<a class="badge badge-link" href="/nuget-ui/package/Demo/version/1.0.0">1.0.0</a>');
         expect(listed.text).toContain('<span class="tag">demo</span>');
         expect(listed.text).toContain('<span class="tag">test</span>');
         // the repositories page lists the module's single repository with its browse link.
@@ -206,15 +214,20 @@ describe("simple package pages", () => {
         expect(repositories.text).toContain("NuGet repositories");
         expect(repositories.text).toContain('<span class="badge">nuget</span>');
         expect(repositories.text).not.toContain("Add repository");
-        const page: request.Response = await browser.get("/nuget-ui/package/Demo").expect(200);
+        const overviewPage: request.Response = await browser.get("/nuget-ui/package/Demo").expect(200);
+        expect(overviewPage.text).toContain("versions-table");
+        expect(overviewPage.text).toContain("dotnet add package Demo");
+        expect(overviewPage.text).toContain('href="/nuget-ui/package/Demo/version/1.0.0"');
+        const page: request.Response = await browser.get("/nuget-ui/package/Demo/version/1.0.0").expect(200);
         expect(page.text).toContain("demo.1.0.0.nupkg");
         expect(page.text).toContain("dotnet add package Demo");
         expect(page.text).toContain("provenance-bar");
         expect(page.text).toContain("pkg-tabs");
         expect(page.text).toContain("rail-card");
-        expect(page.text).toContain("versions-table");
+        expect(page.text).not.toContain("versions-table");
         expect(page.text).toContain("Downloads <strong>2</strong> this version (<strong>2</strong> total)");
         await browser.get("/nuget-ui/package/Demo?version=missing").expect(404);
+        await browser.get("/nuget-ui/package/Demo/version/missing").expect(404);
         await request(main.httpServer.application).get("/nuget-ui").expect(303);
     });
 
@@ -241,14 +254,18 @@ describe("simple package pages", () => {
         // the result row shows the download total and the latest version badge.
         const listed: request.Response = await browser.get("/artifacts-ui").expect(200);
         expect(listed.text).toContain('<td class="cell-right mono-small"><strong>2</strong></td>');
-        expect(listed.text).toContain('<span class="badge">1.0.0</span>');
+        expect(listed.text).toContain('<a class="badge badge-link" href="/artifacts-ui/package/Demo/version/1.0.0">1.0.0</a>');
         // the repositories page lists the module's single repository with its browse link.
         const repositories: request.Response = await browser.get("/artifacts-ui/repositories").expect(200);
         expect(repositories.text).toContain("Artifact repositories");
         expect(repositories.text).toContain('<span class="badge">generic</span>');
-        const page: request.Response = await browser.get("/artifacts-ui/package/Demo").expect(200);
+        const overviewPage: request.Response = await browser.get("/artifacts-ui/package/Demo").expect(200);
+        expect(overviewPage.text).toContain("versions-table");
+        expect(overviewPage.text).toContain('href="/artifacts-ui/package/Demo/version/1.0.0"');
+        const page: request.Response = await browser.get("/artifacts-ui/package/Demo/version/1.0.0").expect(200);
         expect(page.text).toContain("notes&amp;");
         expect(page.text).not.toContain(fileName);
+        expect(page.text).not.toContain("versions-table");
         await browser.get("/git-ui/package/Demo").expect(404);
     });
 

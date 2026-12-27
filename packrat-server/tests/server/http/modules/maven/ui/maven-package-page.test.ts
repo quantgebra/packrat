@@ -83,19 +83,32 @@ describe("Maven package detail page", () => {
         expect(page.text).toContain("rail-card");
         expect(page.text).toContain("&lt;dependency&gt;");
         expect(page.text).toContain("&lt;version&gt;1.0.0&lt;/version&gt;");
-        // the versions table links every version and marks the selected one as current.
-        expect(page.text).toContain('href="/maven-ui/package/releases/com.example/demo/2.0.0"');
-        expect(page.text).toContain("dl-bar");
-        expect(page.text).toMatch(/<tr class="current">[\s\S]*?1\.0\.0/);
+        // Level 3 links back to Level 2 and omits the Versions tab.
+        expect(page.text).toContain('href="/maven-ui/package/releases/com.example/demo"');
+        expect(page.text).not.toContain("versions-table");
         expect(page.text).toContain('href="/maven-ui?repository=releases" aria-current="page"');
     });
 
-    it("redirects the versionless URL to the newest version and refuses the legacy URL", async () => {
-        await publish("1.0.0");
-        await publish("2.0.0");
+    it("renders all versions with pagination on the Level 2 package URL and refuses the legacy URL", async () => {
+        for (let index: number = 1; index <= 17; index += 1) {
+            await publish(`1.0.${index}`);
+        }
         const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(main.httpServer.application);
-        await browser.get("/maven-ui/package/releases/com.example/demo").expect(302).expect("Location", "/maven-ui/package/releases/com.example/demo/2.0.0");
-        await browser.get("/maven-ui/package?coordinate=com.example:demo:1.0.0").expect(404);
+        const firstPage: request.Response = await browser.get("/maven-ui/package/releases/com.example/demo").expect(200);
+        expect(firstPage.text).toContain("versions-table");
+        expect(firstPage.text).toContain("dl-bar");
+        expect(firstPage.text).toContain("Showing <strong>1&ndash;15</strong> of <strong>17</strong> versions");
+        expect(firstPage.text).toContain('href="/maven-ui/package/releases/com.example/demo?page=2"');
+        expect(firstPage.text).toContain('href="/maven-ui/package/releases/com.example/demo/1.0.17"');
+
+        const secondPage: request.Response = await browser
+            .get("/maven-ui/package/releases/com.example/demo")
+            .query({page: "2"})
+            .expect(200);
+        expect(secondPage.text).toContain("Showing <strong>16&ndash;17</strong> of <strong>17</strong> versions");
+        expect(secondPage.text).toContain('href="/maven-ui/package/releases/com.example/demo/1.0.1"');
+
+        await browser.get("/maven-ui/package?coordinate=com.example:demo:1.0.1").expect(404);
         await browser.get("/maven-ui/package/releases/com.example/missing").expect(404);
         await browser.get("/maven-ui/package/releases/com.example/demo/9.9.9").expect(404);
     });

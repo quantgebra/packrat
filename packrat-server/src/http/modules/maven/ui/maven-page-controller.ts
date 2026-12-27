@@ -13,16 +13,22 @@ import type {RepositoryIndexEntry, RepositoryIndexView} from "@/http/pages/repos
 import type {MavenCatalog, MavenPackageListing, MavenRepoFileMetadata, MavenRepositoryPackages} from "@/http/modules/maven/ui/maven-catalog";
 import type {AuthController} from "@/http/auth/auth-controller";
 import {MavenVersion, ReleaseBuildVersion} from "@/modules/maven/maven-version";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {
+    MavenBuildView,
     MavenGuideView,
     MavenIndexPackageView,
     MavenIndexView,
+    MavenPackageDeletionView,
+    MavenPackageOverviewView,
     MavenPackageView,
     MavenRepositoryFormView,
     MavenRepositoryTabView,
     MavenSortOptionView,
+    MavenVersionRowView,
 } from "@/http/modules/maven/ui/maven-page-views";
 import {MavenCoordinates} from "@/modules/maven/maven-coordinates";
 import type {MavenModule} from "@/modules/maven/maven-module";
@@ -44,6 +50,13 @@ import {Mount} from "@/core/namespace/mount";
 type RepositoryPackagesAndDownloads = {
     listing: MavenRepositoryPackages | null;
     counts: RepositoryVersionDownloads[];
+};
+
+// =====================================================================================================================
+// what one package's Level 2 overview page shows: all published versions and their download sums.
+type PackageOverviewDetails = {
+    entries: MavenPackageListing[];
+    counts: PackageVersionDownloads[];
 };
 
 // =====================================================================================================================
@@ -215,7 +228,9 @@ export class MavenPageController {
     private readonly pageRenderer: PageRenderer;
     // the package list template.
     private readonly indexTemplate: PageTemplate<MavenIndexView>;
-    // the package page template.
+    // the Level 2 package overview (all versions) template.
+    private readonly packageOverviewTemplate: PageTemplate<MavenPackageOverviewView>;
+    // the Level 3 single release page template.
     private readonly packageTemplate: PageTemplate<MavenPackageView>;
     // the repositories page template.
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
@@ -252,6 +267,7 @@ export class MavenPageController {
         this.authorizationPolicy = authorizationPolicy;
         this.pageRenderer = pageRenderer;
         this.indexTemplate = pageRenderer.template<MavenIndexView>("maven/index.html");
+        this.packageOverviewTemplate = pageRenderer.template<MavenPackageOverviewView>("maven/package-versions.html");
         this.packageTemplate = pageRenderer.template<MavenPackageView>("maven/package.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
         this.repositoryFormTemplate = pageRenderer.template<MavenRepositoryFormView>("maven/repository-form.html");
@@ -274,9 +290,17 @@ export class MavenPageController {
         const deletionForm: express.RequestHandler = express.urlencoded({extended: false, limit: "4kb"});
         result.post("/maven-ui/package/:repository/:groupId/:artifactId/delete", deletionForm, administrator, this.deletePackageOrRelease.bind(this));
         result.post("/maven-ui/package/:repository/:groupId/:artifactId/:version/delete", deletionForm, administrator, this.deletePackageOrRelease.bind(this));
-        result.get("/maven-ui/package/:repository/:groupId/:artifactId", this.latestPackage.bind(this));
+        result.get("/maven-ui/package/:repository/:groupId/:artifactId", this.packageOverview.bind(this));
         result.get("/maven-ui/package/:repository/:groupId/:artifactId/:version", this.package.bind(this));
         result.get(["/maven-ui/how-to-use", "/maven-ui/how-to-use/:document"], this.guide.bind(this));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // link to a package's Level 2 overview page (all versions) using its repository, groupId, and artifactId.
+    private packageOverviewUrl(repositoryName: string, groupId: string, artifactId: string): string {
+        const result: string = `/maven-ui/package/${encodeURIComponent(repositoryName)}/${encodeURIComponent(groupId)}`
+            + `/${encodeURIComponent(artifactId)}`;
         return result;
     }
 
@@ -361,7 +385,12 @@ export class MavenPageController {
                 sortable.sort((left, right) => right.item.createdAt.localeCompare(left.item.createdAt) || left.coordinate.localeCompare(right.coordinate));
             }
             const packages: MavenIndexPackageView[] = sortable.map((entry) => ({
-                url: this.packageUrl(entry.item),
+                url: this.packageOverviewUrl(
+                    selected,
+                    entry.item.coordinates.groupId,
+                    entry.item.coordinates.artifactId,
+                ),
+                latestVersionUrl: this.packageUrl(entry.item),
                 coordinate: entry.coordinate,
                 description: entry.item.description,
                 downloadCount: entry.totalDownloads.toLocaleString("en-US"),
@@ -519,6 +548,46 @@ export class MavenPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // format one MavenPackageListing as a version row for Level 2 or Level 3 version selector.
+    private versionRowView(
+        entry: MavenPackageListing,
+        index: number,
+        selected: MavenPackageListing | null,
+        countsByVersion: Map<string, PackageVersionDownloads>,
+        maxDownloads: number,
+    ): MavenVersionRowView {
+        const entryDownloads: number = countsByVersion.get(entry.coordinates.version)?.downloadCount ?? 0;
+        const parsedBuild: ReleaseBuildVersion = new MavenVersion(entry.coordinates.version).display();
+        let buildView: MavenBuildView | null = null;
+        if (parsedBuild.buildId) {
+            buildView = {
+                baseVersion: parsedBuild.baseVersion!,
+                displayId: parsedBuild.buildId.replace(/^build-?/, ""),
+            };
+        }
+        const provenance: ProvenanceView = provenanceViewModule.formatProvenance({
+            ...(entry.githubCommit ? {githubCommit: entry.githubCommit} : {}),
+            ...(entry.githubRepo ? {githubRepo: entry.githubRepo} : {}),
+            ...(entry.buildUrl ? {buildUrl: entry.buildUrl} : {}),
+            ...(entry.buildLabel ? {buildLabel: entry.buildLabel} : {}),
+        });
+        const result: MavenVersionRowView = {
+            version: entry.coordinates.version,
+            url: this.packageUrl(entry),
+            packaging: entry.packaging,
+            build: buildView,
+            provenance,
+            downloadCount: entryDownloads.toLocaleString("en-US"),
+            barWidth: maxDownloads > 0 ? Math.max(3, Math.round(entryDownloads / maxDownloads * 100)) : 0,
+            published: entry.createdAt.slice(0, 10),
+            createdBy: entry.createdBy,
+            isCurrent: selected !== null && entry === selected,
+            isLatest: index === 0,
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // build the detail page's view from the version listings and the download sums.
     private packageView(
         repositoryName: string,
@@ -547,6 +616,7 @@ export class MavenPageController {
         const hasReadme: boolean = aboutHtml !== null;
         const result: MavenPackageView = {
             repositoryName,
+            packageOverviewUrl: this.packageOverviewUrl(repositoryName, coordinates.groupId, coordinates.artifactId),
             groupId: coordinates.groupId,
             artifactId: coordinates.artifactId,
             coordinate: `${coordinates.groupId}:${coordinates.artifactId}`,
@@ -579,19 +649,9 @@ export class MavenPageController {
             commitSha: provenance.commitSha,
             shortCommitSha: provenance.shortCommitSha,
             commitUrl: provenance.commitUrl,
-            versions: entries.map((entry, index) => {
-                const entryDownloads: number = countsByVersion.get(entry.coordinates.version)?.downloadCount ?? 0;
-                return {
-                    version: entry.coordinates.version,
-                    url: this.packageUrl(entry),
-                    downloadCount: entryDownloads.toLocaleString("en-US"),
-                    barWidth: maxDownloads > 0 ? Math.max(3, Math.round(entryDownloads / maxDownloads * 100)) : 0,
-                    published: entry.createdAt.slice(0, 10),
-                    createdBy: entry.createdBy,
-                    isCurrent: entry === listing,
-                    isLatest: index === 0,
-                };
-            }),
+            versions: entries.map((entry, index) =>
+                this.versionRowView(entry, index, listing, countsByVersion, maxDownloads),
+            ),
             versionCount: entries.length,
             dependencies: listing.dependencies.map((item) => ({
                 id: `${item.groupId}:${item.artifactId}`,
@@ -688,7 +748,11 @@ export class MavenPageController {
                                     label: repositoryName,
                                     url: `/maven-ui?repository=${encodeURIComponent(repositoryName)}`,
                                 },
-                                {label: `${groupId}:${artifactId}`},
+                                {
+                                    label: `${groupId}:${artifactId}`,
+                                    url: view.packageOverviewUrl,
+                                },
+                                {label: version},
                             ],
                         }),
                     );
@@ -782,28 +846,139 @@ export class MavenPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // a package URL without a version leads to the newest published version's own URL.
-    private async latestPackage(req: express.Request, res: express.Response): Promise<void> {
+    // read all published versions and download sums for one groupId:artifactId on Level 2.
+    private async readPackageOverview(
+        entityManager: EntityManager,
+        repositoryName: string,
+        groupId: string,
+        artifactId: string,
+    ): Promise<PackageOverviewDetails | null> {
+        let result: PackageOverviewDetails | null = null;
+        const entries: MavenPackageListing[] | null = await this.mavenCatalog.packageVersions(
+            entityManager,
+            repositoryName,
+            {
+                groupId,
+                artifactId,
+            },
+        );
+        if (entries !== null && entries.length > 0) {
+            result = {
+                entries,
+                counts: await this.packageCounts(entityManager, repositoryName, groupId, artifactId),
+            };
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serve Level 2 (/maven-ui/package/:repository/:groupId/:artifactId): all versions of a Maven package, paginated.
+    private async packageOverview(req: express.Request, res: express.Response): Promise<void> {
         try {
             const repositoryName: string = routeParams.routeParam(req, "repository");
             const groupId: string = routeParams.routeParam(req, "groupId");
             const artifactId: string = routeParams.routeParam(req, "artifactId");
-            const entries: MavenPackageListing[] | null = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.mavenCatalog.packageVersions(
-                    entityManager,
-                    repositoryName,
-                    {
-                        groupId,
-                        artifactId,
-                    },
-                ),
-            );
-            const newest: MavenPackageListing | undefined = entries?.[0];
-            if (newest) {
-                res.redirect(this.packageUrl(newest));
+            const isGroupValid: boolean = MavenCoordinates.isValidGroupId(groupId);
+            const isArtifactValid: boolean = MavenCoordinates.isValidPart(artifactId);
+            const areCoordinatesValid: boolean = isGroupValid && isArtifactValid;
+            if (!areCoordinatesValid) {
+                res.status(404).send("Package not found.");
             }
             else {
-                res.status(404).send("Package not found.");
+                const details: PackageOverviewDetails | null = await requestEntityManagers
+                    .entityManagerOf<EntityManager>(res)
+                    .transactional((entityManager: EntityManager) =>
+                        this.readPackageOverview(entityManager, repositoryName, groupId, artifactId),
+                    );
+                if (details === null) {
+                    res.status(404).send("Package not found.");
+                }
+                else {
+                    const newest: MavenPackageListing = details.entries[0];
+                    const coordinate: string = `${groupId}:${artifactId}`;
+                    const overviewUrl: string = this.packageOverviewUrl(repositoryName, groupId, artifactId);
+                    const countsByVersion: Map<string, PackageVersionDownloads> = new Map(
+                        details.counts.map((entry) => [entry.version, entry]),
+                    );
+                    const totalDownloads: number = details.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+                    const maxDownloads: number = Math.max(0, ...details.counts.map((entry) => entry.downloadCount));
+                    const allRows: MavenVersionRowView[] = details.entries.map((entry, index) =>
+                        this.versionRowView(entry, index, null, countsByVersion, maxDownloads),
+                    );
+                    const paginated: PaginatedSlice<MavenVersionRowView> = paginationViewModule.paginateItems(
+                        allRows,
+                        req.query.page,
+                        paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                        "version",
+                        "versions",
+                        (page: number): string => (page > 1 ? `${overviewUrl}?page=${page}` : overviewUrl),
+                    );
+                    const provenance: ProvenanceView = provenanceViewModule.formatProvenance({
+                        ...(newest.githubCommit ? {githubCommit: newest.githubCommit} : {}),
+                        ...(newest.githubRepo ? {githubRepo: newest.githubRepo} : {}),
+                        ...(newest.buildUrl ? {buildUrl: newest.buildUrl} : {}),
+                        ...(newest.buildLabel ? {buildLabel: newest.buildLabel} : {}),
+                    });
+                    let deletion: MavenPackageDeletionView | null = null;
+                    if (this.authorizationPolicy.canViewAdministration(req.auth)) {
+                        deletion = {
+                            packageUrl: `${overviewUrl}/delete`,
+                            packageCoordinate: coordinate,
+                            csrfToken: req.loginSession?.csrfToken ?? "",
+                        };
+                    }
+                    const view: MavenPackageOverviewView = {
+                        repositoryName,
+                        groupId,
+                        artifactId,
+                        coordinate,
+                        title: newest.name || artifactId,
+                        summary: newest.description,
+                        latestVersion: newest.coordinates.version,
+                        latestVersionUrl: this.packageUrl(newest),
+                        packaging: newest.packaging,
+                        licenseText: newest.licenses.length > 0 ? newest.licenses.join(", ") : null,
+                        projectUrl: MavenPageController.safeUrl(newest.projectUrl),
+                        scmUrl: MavenPageController.safeUrl(newest.scmUrl),
+                        provenance,
+                        dependency: MavenPageController.dependencyXml(newest.coordinates, newest.packaging),
+                        gradleDependency: MavenPageController.dependencyGradleKotlin(
+                            newest.coordinates,
+                            newest.packaging,
+                        ),
+                        totalDownloads: totalDownloads.toLocaleString("en-US"),
+                        versionCount: details.entries.length,
+                        versionWord: details.entries.length === 1 ? "version" : "versions",
+                        versions: paginated.items,
+                        pagination: paginated.pagination,
+                        notice: typeof req.query.notice === "string" ? req.query.notice : null,
+                        error: typeof req.query.error === "string" ? req.query.error : null,
+                        deletion,
+                    };
+                    const content: string = this.packageOverviewTemplate.render(view);
+                    res.type("html").send(
+                        this.pageRenderer.page({
+                            title: coordinate,
+                            content,
+                            actor: req.auth,
+                            current: {
+                                moduleName: "maven",
+                                repositoryName,
+                            },
+                            breadcrumbs: [
+                                {
+                                    label: "Maven",
+                                    url: "/maven-ui",
+                                },
+                                {
+                                    label: repositoryName,
+                                    url: `/maven-ui?repository=${encodeURIComponent(repositoryName)}`,
+                                },
+                                {label: coordinate},
+                            ],
+                        }),
+                    );
+                }
             }
         }
         catch {

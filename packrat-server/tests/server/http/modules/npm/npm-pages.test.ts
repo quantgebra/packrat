@@ -80,9 +80,9 @@ describe("npm pages", () => {
         expect(list).toContain('href="/npm-ui"');
         expect(list).toContain('href="/npm-ui/package/demo"');
         expect(list).toContain("A better demo");
-        expect(list).toContain('<span class="badge">1.1.0</span>');
+        expect(list).toContain('<a class="badge badge-link" href="/npm-ui/package/demo/version/1.1.0">1.1.0</a>');
         expect(list).toContain('href="/npm-ui/package/@example/tools"');
-        expect(list).toContain('<span class="badge">2.0.0-rc.1</span>');
+        expect(list).toContain('<a class="badge badge-link" href="/npm-ui/package/@example/tools/version/2.0.0-rc.1">2.0.0-rc.1</a>');
 
         const byKeyword: string = (await browser.get("/npm-ui?q=widgets").expect(200)).text;
         expect(byKeyword).toContain("/npm-ui/package/demo");
@@ -93,10 +93,18 @@ describe("npm pages", () => {
         expect((await browser.get("/npm-ui/repositories").expect(200)).text).toContain('href="/npm-ui"');
     });
 
-    it("shows the latest version of a package with its versions, dependencies, tarball and install lines", async () => {
-        const page: string = (await browser.get("/npm-ui/package/demo").expect(200)).text;
+    it("shows all versions on Level 2 and the selected version's dependencies, tarball, and install lines on Level 3", async () => {
+        const overview: string = (await browser.get("/npm-ui/package/demo").expect(200)).text;
+        expect(overview).toContain("versions-table");
+        expect(overview).toContain('href="/npm-ui/package/demo/version/1.1.0"');
+        expect(overview).toContain('href="/npm-ui/package/demo/version/1.0.0"');
+        expect(overview).toContain("Showing <strong>1&ndash;2</strong> of <strong>2</strong> versions");
+        expect(overview).not.toContain("javascript:");
+
+        const page: string = (await browser.get("/npm-ui/package/demo/version/1.1.0").expect(200)).text;
         expect(page).toContain('<code class="pkg-version">1.1.0</code>');
-        expect(page).toContain('href="/npm-ui/package/demo?version=1.0.0"');
+        expect(page).toContain('href="/npm-ui/package/demo"');
+        expect(page).toContain('value="/npm-ui/package/demo/version/1.0.0"');
         expect(page).toContain("left-pad");
         expect(page).toContain("Peer dependencies");
         expect(page).toContain('href="/npm/main/demo/-/demo-1.1.0.tgz"');
@@ -107,18 +115,97 @@ describe("npm pages", () => {
         expect(page).toContain("Example Team");
         expect(page).toMatch(/service:test-upload-[0-9a-f]{8}/);
         expect(page).toContain('href="https://github.com/example/demo"');
+        expect(page).toContain("example/demo");
+        expect(page).toContain('id="pkg-tab-metadata"');
+        expect(page).not.toContain("versions-table");
+        expect(page).not.toContain('class="detail-layout"');
         expect(page).not.toContain("javascript:");
 
         const older: string = (await browser.get("/npm-ui/package/demo?version=1.0.0").expect(200)).text;
         expect(older).toContain('<code class="pkg-version">1.0.0</code>');
         expect(older).toContain("This package declares no dependencies.");
         await browser.get("/npm-ui/package/demo?version=9.9.9").expect(404);
+        await browser.get("/npm-ui/package/demo/version/9.9.9").expect(404);
         await browser.get("/npm-ui/package/missing").expect(404);
         await browser.get("/npm-ui/package/Demo").expect(400);
     });
 
+    it("surfaces Source Repository and Git Commit from npm publish gitHead and retroactive git-describe versions", async () => {
+        const token: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+
+        // 1. npm publish sends gitHead on the outer publish document version entry (not inside package/package.json).
+        const directManifest: npmTestPackage.NpmTestManifest = {
+            name: "@quantgebra/barnowl-direct",
+            version: "0.2.0",
+        };
+        const directTarball: Buffer = npmTestPackage.npmTarball(
+            directManifest,
+            JSON.stringify({
+                ...directManifest,
+                description: "Direct npm publish with outer gitHead",
+                repository: "github:quantgebra/barnowl",
+            }),
+        );
+        const directDoc: Record<string, unknown> = npmTestPackage.publishDocument(directManifest, directTarball) as Record<string, unknown>;
+        const directVersions: Record<string, Record<string, unknown>> = directDoc.versions as Record<string, Record<string, unknown>>;
+        directVersions["0.2.0"].gitHead = "96a97eb1234567890abcdef1234567890abcdef1";
+        directVersions["0.2.0"].repository = {
+            type: "git",
+            url: "git+https://github.com/quantgebra/barnowl.git",
+        };
+        await request(server.app)
+            .put("/npm/main/@quantgebra%2fbarnowl-direct")
+            .set("Authorization", `Bearer ${token}`)
+            .send(directDoc)
+            .expect(200);
+
+        const directPage: string = (
+            await browser.get("/npm-ui/package/@quantgebra/barnowl-direct/version/0.2.0").expect(200)
+        ).text;
+        expect(directPage).toContain('href="https://github.com/quantgebra/barnowl"');
+        expect(directPage).toContain("quantgebra/barnowl");
+        expect(directPage).toContain(
+            'href="https://github.com/quantgebra/barnowl/commit/96a97eb1234567890abcdef1234567890abcdef1"',
+        );
+        expect(directPage).toContain("96a97eb");
+
+        // 2. Retroactive fallback for an existing package published without gitHead, using package.json repository + version suffix.
+        const legacyManifest: npmTestPackage.NpmTestManifest = {
+            name: "@quantgebra/barnowl-legacy",
+            version: "0.1.0-dev.11.ga598f15",
+        };
+        const legacyTarball: Buffer = npmTestPackage.npmTarball(
+            legacyManifest,
+            JSON.stringify({
+                ...legacyManifest,
+                description: "Legacy pre-provenance npm package",
+                repository: {
+                    type: "git",
+                    url: "https://github.com/quantgebra/barnowl.git",
+                },
+            }),
+        );
+        await request(server.app)
+            .put("/npm/main/@quantgebra%2fbarnowl-legacy")
+            .set("Authorization", `Bearer ${token}`)
+            .send(npmTestPackage.publishDocument(legacyManifest, legacyTarball))
+            .expect(200);
+
+        const legacyPage: string = (
+            await browser.get("/npm-ui/package/@quantgebra/barnowl-legacy/version/0.1.0-dev.11.ga598f15").expect(200)
+        ).text;
+        expect(legacyPage).toContain('href="https://github.com/quantgebra/barnowl"');
+        expect(legacyPage).toContain('href="https://github.com/quantgebra/barnowl/commit/a598f15"');
+        expect(legacyPage).toContain("Downloads <strong>0</strong> this version (<strong>0</strong> total)");
+    });
+
     it("shows a scoped package, with the registry line for its scope", async () => {
-        const page: string = (await browser.get("/npm-ui/package/@example/tools").expect(200)).text;
+        const overview: string = (await browser.get("/npm-ui/package/@example/tools").expect(200)).text;
+        expect(overview).toContain("Scoped tools");
+        expect(overview).toContain("@example:registry=http://127.0.0.1");
+        expect(overview).toContain('href="/npm-ui/package/@example/tools/version/2.0.0-rc.1"');
+
+        const page: string = (await browser.get("/npm-ui/package/@example/tools/version/2.0.0-rc.1").expect(200)).text;
         expect(page).toContain("Scoped tools");
         expect(page).toContain("@example:registry=http://127.0.0.1");
         expect(page).toContain('href="/npm/main/@example/tools/-/tools-2.0.0-rc.1.tgz"');

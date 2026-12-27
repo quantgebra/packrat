@@ -1,5 +1,5 @@
 // this renders the root overview page (/): global search across every enabled package module, the active repository
-// directory with copyable client endpoints, and the cross-ecosystem recently published feed.
+// directory with copyable client endpoints, and the paginated cross-ecosystem recently published feed.
 
 import * as express from "express";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -8,11 +8,13 @@ import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
 import type {DownloadStats} from "@/core/stats/download-stats";
 import type {HttpModule, ModuleOverview, ModuleOverviewPackage, ModuleOverviewRepository} from "@/http/http-module";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 
-// maximum number of recent publications shown on the overview feed.
-const MAXIMUM_RECENT_PACKAGE_COUNT: number = 12;
+// default number of recent publications shown per page on the overview feed.
+const DEFAULT_RECENT_PAGE_SIZE: number = 6;
 
 // =====================================================================================================================
 // one repository row rendered in views/overview.html.
@@ -29,6 +31,8 @@ type OverviewRepositoryView = {
 type OverviewModuleChipView = {
     moduleName: string;
     label: string;
+    url: string;
+    isActive: boolean;
 };
 
 // =====================================================================================================================
@@ -39,6 +43,7 @@ type OverviewPackageView = {
     version: string;
     summary: string | null;
     url: string;
+    versionUrl: string | null;
     mountLabel: string;
     publishedDate: string;
     publishedBy: string | null;
@@ -71,9 +76,12 @@ type OverviewPageView = {
     repositoryWord: string;
     repositories: OverviewRepositoryView[];
     hasRepositories: boolean;
+    allFormatUrl: string;
+    isAllFormatActive: boolean;
     moduleChips: OverviewModuleChipView[];
     recentPackages: OverviewPackageView[];
     hasRecentPackages: boolean;
+    pagination: PaginationView | null;
     matches: OverviewPackageView[];
     matchCount: number;
     matchWord: string;
@@ -98,6 +106,21 @@ export class OverviewController {
     ]);
 
     // -----------------------------------------------------------------------------------------------------------------
+    // build an overview URL carrying optional format and 1-indexed page parameters.
+    private static overviewUrl(format: string, page: number): string {
+        const params: URLSearchParams = new URLSearchParams();
+        if (format.length > 0) {
+            params.set("format", format);
+        }
+        if (page > 1) {
+            params.set("page", String(page));
+        }
+        const queryString: string = params.toString();
+        const result: string = queryString.length > 0 ? `/?${queryString}` : "/";
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // format a package summary for either the recent feed or the global search table.
     private static packageView(item: ModuleOverviewPackage): OverviewPackageView {
         const provenance: ProvenanceView = provenanceViewModule.formatProvenance(
@@ -113,6 +136,7 @@ export class OverviewController {
             version: item.version,
             summary: item.summary,
             url: item.url,
+            versionUrl: item.versionUrl ?? null,
             mountLabel: item.mountLabel,
             publishedDate,
             publishedBy,
@@ -140,7 +164,10 @@ export class OverviewController {
 
     // -----------------------------------------------------------------------------------------------------------------
     // build distinct format filter chips in enabled-repository order.
-    private static buildModuleChips(repositories: readonly ModuleOverviewRepository[]): OverviewModuleChipView[] {
+    private static buildModuleChips(
+        repositories: readonly ModuleOverviewRepository[],
+        activeFormat: string,
+    ): OverviewModuleChipView[] {
         const seen: Set<string> = new Set();
         const result: OverviewModuleChipView[] = [];
         for (const repository of repositories) {
@@ -150,6 +177,8 @@ export class OverviewController {
                 result.push({
                     moduleName: repository.moduleName,
                     label,
+                    url: OverviewController.overviewUrl(repository.moduleName, 1),
+                    isActive: activeFormat === repository.moduleName,
                 });
             }
         }
@@ -165,14 +194,22 @@ export class OverviewController {
     private readonly pageRenderer: PageRenderer;
     // counts package-file downloads across all enabled repositories.
     private readonly downloadStats: DownloadStats;
+    // maximum rows shown on one Recently Published page.
+    private readonly pageSize: number;
     // the overview page template.
     private readonly template: PageTemplate<OverviewPageView>;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(modules: readonly HttpModule[], pageRenderer: PageRenderer, downloadStats: DownloadStats) {
+    constructor(
+        modules: readonly HttpModule[],
+        pageRenderer: PageRenderer,
+        downloadStats: DownloadStats,
+        pageSize: number = DEFAULT_RECENT_PAGE_SIZE,
+    ) {
         this.modules = modules;
         this.pageRenderer = pageRenderer;
         this.downloadStats = downloadStats;
+        this.pageSize = pageSize;
         this.template = pageRenderer.template<OverviewPageView>("overview.html");
     }
 
@@ -189,14 +226,17 @@ export class OverviewController {
     private async showOverview(request: express.Request, response: express.Response): Promise<void> {
         try {
             const rawQuery: string = typeof request.query.q === "string" ? request.query.q.trim().slice(0, 200) : "";
+            const rawFormat: string = typeof request.query.format === "string" ? request.query.format.trim().toLowerCase() : "";
             const snapshot: OverviewSnapshot = await requestEntityManagers.entityManagerOf<EntityManager>(response).transactional(
                 (entityManager: EntityManager) => this.collectSnapshot(entityManager),
             );
             const origin: string = requestOrigin.originOf(request);
             const allRepositories: ModuleOverviewRepository[] = snapshot.overviews.flatMap((overview) => overview.repositories);
             const allPackages: ModuleOverviewPackage[] = snapshot.overviews.flatMap((overview) => overview.packages);
+            const enabledModuleSet: Set<string> = new Set(allRepositories.map((repo) => repo.moduleName));
+            const activeFormat: string = enabledModuleSet.has(rawFormat) ? rawFormat : "";
             const totalPackageCount: number = allRepositories.reduce((sum, repository) => sum + repository.packageCount, 0);
-            const moduleChips: OverviewModuleChipView[] = OverviewController.buildModuleChips(allRepositories);
+            const moduleChips: OverviewModuleChipView[] = OverviewController.buildModuleChips(allRepositories, activeFormat);
             const repositories: OverviewRepositoryView[] = allRepositories.map((repository) => ({
                 label: repository.label,
                 browseUrl: repository.browseUrl,
@@ -208,7 +248,17 @@ export class OverviewController {
                 .slice()
                 .sort((left, right) => right.publishedAt.getTime() - left.publishedAt.getTime() || left.name.localeCompare(right.name));
             const allPackageViews: OverviewPackageView[] = sortedByRecent.map((item) => OverviewController.packageView(item));
-            const recentPackages: OverviewPackageView[] = allPackageViews.slice(0, MAXIMUM_RECENT_PACKAGE_COUNT);
+            const formatFilteredViews: OverviewPackageView[] = activeFormat.length > 0
+                ? allPackageViews.filter((pkg) => pkg.moduleName === activeFormat)
+                : allPackageViews;
+            const paginated: PaginatedSlice<OverviewPackageView> = paginationViewModule.paginateItems(
+                formatFilteredViews,
+                request.query.page,
+                this.pageSize,
+                "release",
+                "releases",
+                (page: number): string => OverviewController.overviewUrl(activeFormat, page),
+            );
             const linkedCount: number = allPackageViews.filter(
                 (pkg) => pkg.provenance.hasProvenance || pkg.shortCommit !== null,
             ).length;
@@ -242,9 +292,12 @@ export class OverviewController {
                 repositoryWord: repositories.length === 1 ? "repository" : "repositories",
                 repositories,
                 hasRepositories: repositories.length > 0,
+                allFormatUrl: OverviewController.overviewUrl("", 1),
+                isAllFormatActive: activeFormat.length === 0,
                 moduleChips,
-                recentPackages,
-                hasRecentPackages: recentPackages.length > 0,
+                recentPackages: paginated.items,
+                hasRecentPackages: allPackageViews.length > 0,
+                pagination: paginated.pagination,
                 matches,
                 matchCount: matches.length,
                 matchWord: matches.length === 1 ? "package" : "packages",

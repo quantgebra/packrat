@@ -558,6 +558,22 @@ describe("OCI distribution registry", () => {
         expect(versionPillIndex).toBeGreaterThan(latestPillIndex);
         expect(mainPillIndex).toBeGreaterThan(versionPillIndex);
         expect(shaPillIndex).toBeGreaterThan(mainPillIndex);
+        expect(repoPage.text).not.toContain('class="detail-layout"');
+        expect(repoPage.text).toContain('href="/oci-ui/repository/bearpond/version/0.1.0-69-96a97eb"');
+
+        // Level 3 version detail route renders dedicated version header, pull commands, layers, annotations, and metadata tab
+        const versionPage: request.Response = await browser
+            .get("/oci-ui/repository/bearpond/version/0.1.0-69-96a97eb")
+            .expect(200);
+        expect(versionPage.text).toContain('href="/oci-ui/repository/bearpond"');
+        expect(versionPage.text).toContain('<code class="pkg-version" title="0.1.0-69-96a97eb">0.1.0-69-96a97eb</code>');
+        expect(versionPage.text).toContain("/bearpond:0.1.0-69-96a97eb</pre>");
+        expect(versionPage.text).toContain(`/bearpond@${newerDigest}</pre>`);
+        expect(versionPage.text).toContain("Config &amp; Layers");
+        expect(versionPage.text).toContain("Annotations &amp; Labels");
+        expect(versionPage.text).toContain("Metadata &amp; Provenance");
+        expect(versionPage.text).toContain("96a97eb");
+        expect(versionPage.text).not.toContain('class="detail-layout"');
     });
 
     it("keeps repository access records separate while sharing equal blob bytes", async () => {

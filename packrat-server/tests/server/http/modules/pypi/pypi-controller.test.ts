@@ -131,22 +131,31 @@ describe("Python package HTTP", () => {
             }
         }
         expect(total).toBe(2);
-        const page: request.Response = await pypiHttpFixture.browser.get("/pypi-ui/project/packrat-sample").expect(200);
+        const overview: request.Response = await pypiHttpFixture.browser.get("/pypi-ui/project/packrat-sample").expect(200);
+        expect(overview.text).toContain("versions-table");
+        expect(overview.text).toContain('href="/pypi-ui/project/packrat-sample/version/1.0.0"');
+        expect(overview.text).toContain('<span class="rail-label">License</span><span class="kv-val">MIT</span>');
+
+        const page: request.Response = await pypiHttpFixture.browser
+            .get("/pypi-ui/project/packrat-sample/version/1.0.0")
+            .expect(200);
         expect(page.text).toContain("provenance-bar");
         expect(page.text).toContain("Downloads <strong>2</strong> this version (<strong>2</strong> total)");
         expect(page.text).toContain("pkg-tabs");
-        expect(page.text).toContain("versions-table");
+        expect(page.text).not.toContain("versions-table");
         expect(page.text).toContain("rail-card");
         expect(page.text).toContain('data-copy="pypi-install"');
         expect(page.text).toContain(sample.fileName);
-        // the README renders as markdown and the license expression shows in the rail About card.
+        // the README renders as markdown and the license expression shows in the Metadata & Provenance tab.
         expect(page.text).toContain("<h1>Sample Guide</h1>");
         expect(page.text).toContain("<strong>bold</strong>");
         expect(page.text).toContain('<span class="rail-label">License</span><span class="kv-val">MIT</span>');
-        // the result row shows the download total and the latest version badge.
+        // the result row shows the download total, Level 2 project link, and clickable Level 3 latest version badge.
         const index: request.Response = await pypiHttpFixture.browser.get("/pypi-ui").expect(200);
         expect(index.text).toContain('<td class="cell-right mono-small"><strong>2</strong></td>');
-        expect(index.text).toContain('<span class="badge">1.0.0</span>');
+        expect(index.text).toContain(
+            '<a class="badge badge-link" href="/pypi-ui/project/packrat-sample/version/1.0.0">1.0.0</a>',
+        );
         expect(index.text).toContain("connection-bar");
         expect(index.text).toContain("packrat-sample");
         // the repositories page lists the module's single repository with its browse link.

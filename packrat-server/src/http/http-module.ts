@@ -74,8 +74,10 @@ export type ModuleOverviewPackage = {
     version: string;
     // optional one-line summary for global search matching and display.
     summary: string | null;
-    // browser URL opening the package detail page.
+    // browser URL opening the Level 2 package overview (all versions) page.
     url: string;
+    // optional browser URL opening the Level 3 detail page for this specific version.
+    versionUrl?: string | null;
     // publication timestamp of the shown version, used to sort recent activity.
     publishedAt: Date;
     // actor or upload key label that published the version, when recorded.

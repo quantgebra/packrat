@@ -47,6 +47,41 @@ export type OciManifestMetadata = {
 };
 
 // =====================================================================================================================
+// one child manifest entry inside a multi-platform OCI image index or Docker manifest list.
+export type OciChildManifestDescriptor = {
+    mediaType: string;
+    digest: string;
+    size: number;
+    platform: string | null;
+};
+
+// =====================================================================================================================
+// full parsed descriptors, image config labels, and resolved provenance for an OCI version detail page.
+export type OciManifestInspection = {
+    description: string | null;
+    source: TransactionSource;
+    configDescriptor: OciDescriptor | null;
+    layerDescriptors: OciDescriptor[];
+    childManifests: OciChildManifestDescriptor[];
+    configLabels: Record<string, string>;
+};
+
+// =====================================================================================================================
+// loose schema reading optional platform metadata from child descriptors in an OCI image index or manifest list.
+const IndexChildManifestsSchema = z.looseObject({
+    manifests: z.array(
+        z.looseObject({
+            digest: z.string(),
+            platform: z.looseObject({
+                os: z.string().optional(),
+                architecture: z.string().optional(),
+                variant: z.string().optional(),
+            }).optional(),
+        }),
+    ).optional(),
+});
+
+// =====================================================================================================================
 // loose schema extracting Labels from an OCI or Docker v2 image configuration JSON blob.
 const ImageConfigLabelsSchema = z.looseObject({
     config: z.looseObject({
@@ -92,6 +127,36 @@ export class OciRepository {
             throw new OciError(400, "NAME_INVALID", "The repository name is invalid.", value);
         }
         const result: string = value;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // extract human-readable os/architecture[/variant] strings keyed by child manifest digest from raw index JSON.
+    private static parsePlatformsByDigest(manifestBytes: Buffer): Map<string, string> {
+        const result: Map<string, string> = new Map();
+        try {
+            const rawJson: unknown = JSON.parse(manifestBytes.toString("utf8"));
+            const parsed: z.ZodSafeParseResult<z.infer<typeof IndexChildManifestsSchema>> =
+                IndexChildManifestsSchema.safeParse(rawJson);
+            if (parsed.success && parsed.data.manifests !== undefined) {
+                for (const item of parsed.data.manifests) {
+                    const os: string = item.platform?.os?.trim() ?? "";
+                    const architecture: string = item.platform?.architecture?.trim() ?? "";
+                    const variant: string = item.platform?.variant?.trim() ?? "";
+                    const isMeaningfulPlatform: boolean =
+                        os.length > 0 && architecture.length > 0 && !(os === "unknown" && architecture === "unknown");
+                    if (isMeaningfulPlatform) {
+                        const label: string = variant.length > 0
+                            ? `${os}/${architecture}/${variant}`
+                            : `${os}/${architecture}`;
+                        result.set(item.digest, label);
+                    }
+                }
+            }
+        }
+        catch {
+            // malformed or non-index JSON carries no child platform map.
+        }
         return result;
     }
 
@@ -436,6 +501,59 @@ export class OciRepository {
     async effectiveSource(manifestEntity: OciManifestEntity): Promise<TransactionSource> {
         const metadata: OciManifestMetadata = await this.manifestMetadata(manifestEntity);
         const result: TransactionSource = metadata.source;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // inspects a manifest's layers, config descriptor, multi-platform child descriptors, config labels, and provenance.
+    async inspectManifest(manifestEntity: OciManifestEntity): Promise<OciManifestInspection> {
+        const metadata: OciManifestMetadata = await this.manifestMetadata(manifestEntity);
+        let configDescriptor: OciDescriptor | null = null;
+        let layerDescriptors: OciDescriptor[] = [];
+        let childManifests: OciChildManifestDescriptor[] = [];
+        let configLabels: Record<string, string> = {};
+
+        try {
+            const manifestDigest: OciDigest = OciDigest.parse(manifestEntity.digest);
+            const manifestBytes: Buffer = await this.readBlob(manifestDigest);
+            const parsedManifest: OciManifest = OciManifest.parse(manifestBytes, manifestEntity.mediaType);
+            configDescriptor = parsedManifest.configDescriptor;
+            if (configDescriptor !== null) {
+                layerDescriptors = parsedManifest.blobDescriptors.slice(1);
+                configLabels = await this.extractConfigBlobLabels(configDescriptor);
+            }
+            else {
+                layerDescriptors = parsedManifest.blobDescriptors;
+            }
+
+            if (parsedManifest.manifestDescriptors.length > 0) {
+                const platformByDigest: Map<string, string> = OciRepository.parsePlatformsByDigest(manifestBytes);
+                childManifests = parsedManifest.manifestDescriptors.map((descriptor) => ({
+                    mediaType: descriptor.mediaType,
+                    digest: descriptor.digest.value,
+                    size: descriptor.size,
+                    platform: platformByDigest.get(descriptor.digest.value) ?? null,
+                }));
+                if (Object.keys(configLabels).length === 0) {
+                    configLabels = await this.readImageConfigLabels(manifestEntity);
+                }
+            }
+        }
+        catch {
+            configDescriptor = null;
+            layerDescriptors = [];
+            childManifests = [];
+            configLabels = {};
+        }
+
+        const result: OciManifestInspection = {
+            description: metadata.description,
+            source: metadata.source,
+            configDescriptor,
+            layerDescriptors,
+            childManifests,
+            configLabels,
+        };
         return result;
     }
 

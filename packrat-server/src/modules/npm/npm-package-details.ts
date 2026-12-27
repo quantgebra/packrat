@@ -56,6 +56,100 @@ export class NpmPackageDetails {
     ];
 
     // -----------------------------------------------------------------------------------------------------------------
+    // read the details of a version's package.json.
+    static from(manifest: NpmManifest): NpmPackageDetails {
+        const fields: Map<string, unknown> = new Map(Object.entries(manifest));
+        const groups: NpmDependencyGroup[] = [];
+        for (const kind of NpmPackageDetails.DEPENDENCY_KINDS) {
+            const ranges: Record<string, string> = NpmPackageDetails.ranges.parse(fields.get(kind.field) ?? {});
+            const dependencies: NpmDependency[] = Object.entries(ranges).map(([name, range]) => ({
+                name,
+                range,
+            }));
+            if (dependencies.length > 0) {
+                groups.push({
+                    title: kind.title,
+                    dependencies,
+                });
+            }
+        }
+        const homepageRaw: string | null = NpmPackageDetails.text.parse(fields.get("homepage") ?? null);
+        const result: NpmPackageDetails = new NpmPackageDetails(
+            NpmPackageDetails.textOrMember(fields.get("author"), "name"),
+            NpmPackageDetails.textOrMember(fields.get("license"), "type"),
+            NpmPackageDetails.webUrl(homepageRaw),
+            NpmPackageDetails.repositoryWebUrl(fields.get("repository")),
+            NpmPackageDetails.keywords.parse(fields.get("keywords") ?? []),
+            groups,
+            NpmPackageDetails.normalizeGitHead(fields.get("gitHead")),
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // normalize a package.json repository field (URL object, HTTPS/git+https URL, SSH URL, or github:owner/repo).
+    static repositoryWebUrl(rawRepository: unknown): string | null {
+        const rawText: string | null = NpmPackageDetails.textOrMember(rawRepository, "url");
+        let candidate: string | null = null;
+        if (rawText !== null) {
+            const trimmed: string = rawText.trim();
+            const shorthandMatch: RegExpExecArray | null = /^(?:github:)?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(
+                trimmed,
+            );
+            const sshColonMatch: RegExpExecArray | null = /^(?:git\+)?git@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?$/i.exec(
+                trimmed,
+            );
+            const gitOrSshProtocolMatch: RegExpExecArray | null =
+                /^(?:git\+)?(?:ssh|git):\/\/(?:git@)?github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(trimmed);
+            if (trimmed.startsWith("github:") && shorthandMatch !== null) {
+                candidate = `https://github.com/${shorthandMatch[1].replace(/\.git$/i, "")}`;
+            }
+            else if (shorthandMatch !== null && !trimmed.includes(":")) {
+                candidate = `https://github.com/${shorthandMatch[1].replace(/\.git$/i, "")}`;
+            }
+            else if (sshColonMatch !== null) {
+                candidate = `https://github.com/${sshColonMatch[1]}`;
+            }
+            else if (gitOrSshProtocolMatch !== null) {
+                candidate = `https://github.com/${gitOrSshProtocolMatch[1]}`;
+            }
+            else {
+                candidate = trimmed;
+            }
+        }
+        const result: string | null = NpmPackageDetails.webUrl(candidate);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // normalize an npm gitHead commit hash (7 to 40 hex characters) when valid.
+    static normalizeGitHead(rawGitHead: unknown): string | null {
+        const parsed: string | null = NpmPackageDetails.text.parse(rawGitHead ?? null);
+        let result: string | null = null;
+        if (parsed !== null) {
+            const trimmed: string = parsed.trim();
+            if (/^[0-9a-f]{7,40}$/i.test(trimmed)) {
+                result = trimmed.toLowerCase();
+            }
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // extract a git-describe commit suffix from an npm version string (such as 0.1.0-dev.11.ga598f15 or 0.1.0-9-7e53a57).
+    static commitFromVersion(versionText: string): string | null {
+        const trimmed: string = versionText.trim();
+        const gitDescribeMatch: RegExpExecArray | null =
+            /(?:[.-]g([0-9a-f]{7,40})|-\d+-([0-9a-f]{7,40}))(?:$|[.+-])/i.exec(trimmed);
+        let result: string | null = null;
+        if (gitDescribeMatch !== null) {
+            const sha: string = gitDescribeMatch[1] ?? gitDescribeMatch[2];
+            result = sha.toLowerCase();
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // a field that is a string, or an object naming it under the given key; null otherwise.
     private static textOrMember(value: unknown, member: "name" | "type" | "url"): string | null {
         let result: string | null = typeof value === "string" ? value : null;
@@ -81,45 +175,18 @@ export class NpmPackageDetails {
     private static webUrl(value: string | null): string | null {
         let result: string | null = null;
         if (value !== null) {
-            const cleaned: string = value.replace(/^git\+/, "").replace(/\.git$/, "");
+            const cleaned: string = value.replace(/^git\+/, "").replace(/\.git$/i, "");
             try {
                 const url: URL = new URL(cleaned);
                 const isWebUrl: boolean = url.protocol === "https:" || url.protocol === "http:";
-                result = isWebUrl ? url.toString() : null;
+                if (isWebUrl) {
+                    result = url.toString().replace(/\/+$/, "");
+                }
             }
             catch {
                 result = null;
             }
         }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // read the details of a version's package.json.
-    static from(manifest: NpmManifest): NpmPackageDetails {
-        const fields: Map<string, unknown> = new Map(Object.entries(manifest));
-        const groups: NpmDependencyGroup[] = [];
-        for (const kind of NpmPackageDetails.DEPENDENCY_KINDS) {
-            const ranges: Record<string, string> = NpmPackageDetails.ranges.parse(fields.get(kind.field) ?? {});
-            const dependencies: NpmDependency[] = Object.entries(ranges).map(([name, range]) => ({
-                name,
-                range,
-            }));
-            if (dependencies.length > 0) {
-                groups.push({
-                    title: kind.title,
-                    dependencies,
-                });
-            }
-        }
-        const result: NpmPackageDetails = new NpmPackageDetails(
-            NpmPackageDetails.textOrMember(fields.get("author"), "name"),
-            NpmPackageDetails.textOrMember(fields.get("license"), "type"),
-            NpmPackageDetails.webUrl(NpmPackageDetails.text.parse(fields.get("homepage") ?? null)),
-            NpmPackageDetails.webUrl(NpmPackageDetails.textOrMember(fields.get("repository"), "url")),
-            NpmPackageDetails.keywords.parse(fields.get("keywords") ?? []),
-            groups,
-        );
         return result;
     }
 
@@ -138,6 +205,8 @@ export class NpmPackageDetails {
     readonly keywords: string[];
     // the dependencies, by kind; kinds without any are left out.
     readonly dependencyGroups: NpmDependencyGroup[];
+    // optional Git commit hash stamped into the manifest as gitHead.
+    readonly gitHead: string | null;
 
     // -----------------------------------------------------------------------------------------------------------------
     constructor(
@@ -147,6 +216,7 @@ export class NpmPackageDetails {
         repositoryUrl: string | null,
         keywords: string[],
         dependencyGroups: NpmDependencyGroup[],
+        gitHead: string | null = null,
     ) {
         this.author = author;
         this.license = license;
@@ -154,5 +224,6 @@ export class NpmPackageDetails {
         this.repositoryUrl = repositoryUrl;
         this.keywords = keywords;
         this.dependencyGroups = dependencyGroups;
+        this.gitHead = gitHead;
     }
 }

@@ -91,7 +91,11 @@ describe("overview and global search page", () => {
         expect(overview.text).toContain("/v2/");
         expect(overview.text).toContain("/artifacts/main");
         expect(overview.text).toContain("com.example:demo");
+        expect(overview.text).toContain('href="/maven-ui/package/releases/com.example/demo"');
+        expect(overview.text).toContain('href="/maven-ui/package/releases/com.example/demo/1.2.0"');
         expect(overview.text).toContain("@quant/ui-kit");
+        expect(overview.text).toContain('href="/npm-ui/package/@quant/ui-kit"');
+        expect(overview.text).toContain('href="/npm-ui/package/@quant/ui-kit/version/2.4.0"');
         expect(overview.text).toContain("bundle-cli");
         expect(overview.text).toContain("deadbeef");
         // non-administrators do not see admin-only shortcuts.
@@ -111,5 +115,58 @@ describe("overview and global search page", () => {
 
         const emptySearch: request.Response = await browser.get("/").query({q: "nonexistent-artifact-xyz"}).expect(200);
         expect(emptySearch.text).toContain("No packages matched");
+    }, TEST_TIMEOUT_MS);
+
+    it("paginates Recently Published releases across pages and preserves format filters", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        for (let index: number = 1; index <= 10; index += 1) {
+            const padded: string = String(index).padStart(2, "0");
+            await new GenericPackage(
+                `release-bundle-${padded}`,
+                `1.0.${index}`,
+                new Map([["artifact.txt", `payload-${padded}`]]),
+                {
+                    repo: "https://github.com/example/releases",
+                    commitSha: `abcdef12345${padded}00`,
+                },
+            ).publish(testServer.packRatServer);
+        }
+        const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const npmManifest: NpmTestManifest = {
+            name: "@quant/paged-pkg",
+            version: "1.0.0",
+        };
+        const npmTarball: Buffer = npmTestPackage.npmTarball(
+            npmManifest,
+            JSON.stringify({
+                ...npmManifest,
+                description: "Paginated npm package",
+            }),
+        );
+        await request(testServer.app)
+            .put("/npm/main/@quant%2fpaged-pkg")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send(npmTestPackage.publishDocument(npmManifest, npmTarball))
+            .expect(200);
+
+        const browser: ReturnType<typeof request.agent> = await testUtils.loginTestUser(
+            testServer.app,
+            {
+                loginName: "overview-paginator",
+                isAdmin: false,
+            },
+        );
+        const firstPage: request.Response = await browser.get("/").expect(200);
+        expect(firstPage.text).toContain("Showing <strong>1&ndash;6</strong> of <strong>11</strong> releases");
+        expect(firstPage.text).toContain('href="/?page=2"');
+        expect(firstPage.text).toContain("@quant/paged-pkg");
+
+        const secondPage: request.Response = await browser.get("/").query({page: "2"}).expect(200);
+        expect(secondPage.text).toContain("Showing <strong>7&ndash;11</strong> of <strong>11</strong> releases");
+        expect(secondPage.text).toContain("release-bundle-01");
+
+        const formatFiltered: request.Response = await browser.get("/").query({format: "npm"}).expect(200);
+        expect(formatFiltered.text).toContain("@quant/paged-pkg");
+        expect(formatFiltered.text).not.toContain("release-bundle-10");
     }, TEST_TIMEOUT_MS);
 });

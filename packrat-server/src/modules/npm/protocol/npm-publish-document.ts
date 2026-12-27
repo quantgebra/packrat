@@ -3,6 +3,9 @@
 // the client computed, and everything the registry says about the version is later read from the tarball itself.
 import * as crypto from "node:crypto";
 import * as z from "zod";
+import {GitHubTraceability} from "@/core/transactions/github-traceability";
+import type {TransactionSource} from "@/core/transactions/transaction";
+import {NpmPackageDetails} from "@/modules/npm/npm-package-details";
 import {NpmPackageName} from "@/modules/npm/npm-package-name";
 
 // =====================================================================================================================
@@ -17,6 +20,8 @@ const NpmPublishDistSchema = z.looseObject({
 const NpmPublishVersionSchema = z.looseObject({
     name: z.string(),
     version: z.string(),
+    gitHead: z.unknown().optional(),
+    repository: z.unknown().optional(),
     dist: NpmPublishDistSchema.optional(),
 });
 type NpmPublishVersionJson = z.infer<typeof NpmPublishVersionSchema>;
@@ -33,6 +38,7 @@ type NpmPublishAttachmentJson = z.infer<typeof NpmPublishAttachmentSchema>;
 // what npm publish sends; other fields, such as the readme and the dist-tags, are not used.
 const NpmPublishDocumentSchema = z.looseObject({
     name: z.string(),
+    repository: z.unknown().optional(),
     versions: z.record(z.string(), NpmPublishVersionSchema),
     _attachments: z.record(z.string(), NpmPublishAttachmentSchema).optional(),
 });
@@ -97,7 +103,15 @@ export class NpmPublishDocument {
             throw new NpmPublishError(400, "checksum_mismatch", "The tarball is not as long as the document says.");
         }
         NpmPublishDocument.requireHashes(tarball, manifest.dist?.integrity, manifest.dist?.shasum);
-        const result: NpmPublishDocument = new NpmPublishDocument(urlName, manifest.version, tarball);
+        const repositoryUrl: string | null = NpmPackageDetails.repositoryWebUrl(manifest.repository)
+            ?? NpmPackageDetails.repositoryWebUrl(document.repository);
+        const commitSha: string | null = NpmPackageDetails.normalizeGitHead(manifest.gitHead)
+            ?? NpmPackageDetails.commitFromVersion(manifest.version);
+        const source: TransactionSource = GitHubTraceability.fromOptionalValues(
+            commitSha,
+            repositoryUrl,
+        ).toTransactionSource();
+        const result: NpmPublishDocument = new NpmPublishDocument(urlName, manifest.version, tarball, source);
         return result;
     }
 
@@ -128,11 +142,14 @@ export class NpmPublishDocument {
     readonly version: string;
     // the tarball's bytes.
     readonly tarball: Buffer;
+    // optional provenance extracted from the npm publish document (gitHead and repository).
+    readonly source: TransactionSource;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(packageName: NpmPackageName, version: string, tarball: Buffer) {
+    constructor(packageName: NpmPackageName, version: string, tarball: Buffer, source: TransactionSource = {}) {
         this.packageName = packageName;
         this.version = version;
         this.tarball = tarball;
+        this.source = source;
     }
 }

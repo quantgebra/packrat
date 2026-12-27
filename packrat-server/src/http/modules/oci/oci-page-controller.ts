@@ -1,5 +1,5 @@
-// browser pages for the OCI registry: searchable repositories, consolidated tagged image versions, immutable manifests,
-// and pull instructions.
+// browser pages for the OCI registry: searchable repositories, container repository overviews with consolidated tagged
+// versions and manifests, and third-level image version / manifest detail pages.
 
 import * as express from "express";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -12,6 +12,8 @@ import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads}
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
 import type {AuthController} from "@/http/auth/auth-controller";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -23,7 +25,12 @@ import type {OciDeletionReport} from "@/modules/oci/oci-deletion-service";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciModule} from "@/modules/oci/oci-module";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
-import type {OciCatalogTag, OciManifestMetadata, OciRepositoryDetails} from "@/modules/oci/persistence/oci-repository";
+import type {
+    OciCatalogTag,
+    OciManifestInspection,
+    OciManifestMetadata,
+    OciRepositoryDetails,
+} from "@/modules/oci/persistence/oci-repository";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 
 // =====================================================================================================================
@@ -105,6 +112,7 @@ type OciReferenceOptionView = {
 // =====================================================================================================================
 type OciTaggedVersionRowView = {
     tags: OciTagPillView[];
+    primaryUrl: string;
     digest: string;
     shortDigest: string;
     digestUrl: string;
@@ -131,7 +139,28 @@ type OciManifestRowView = {
 // =====================================================================================================================
 type OciAnnotationRowView = {
     name: string;
+    origin: string;
     value: string;
+};
+
+// =====================================================================================================================
+type OciChildManifestRowView = {
+    platformLabel: string;
+    digest: string;
+    shortDigest: string;
+    url: string;
+    mediaType: string;
+    size: string;
+};
+
+// =====================================================================================================================
+type OciBlobDescriptorRowView = {
+    role: string;
+    isConfig: boolean;
+    digest: string;
+    shortDigest: string;
+    mediaType: string;
+    size: string;
 };
 
 // =====================================================================================================================
@@ -151,10 +180,42 @@ type OciDeleteApiResponseJsonType = {
 };
 
 // =====================================================================================================================
+// view model for Level 2 (/oci-ui/repository/:repositoryName): container-level overview and version tables.
 type OciRepositoryView = {
     repositoryName: string;
+    description: string | null;
+    tagSummary: string;
+    manifestSummary: string;
+    currentReferenceLabel: string | null;
+    currentVersionUrl: string | null;
+    defaultPullCaption: string;
+    defaultPullCommand: string | null;
+    totalDownloads: string;
+    updated: TimeView | null;
+    provenance: ProvenanceView;
+    isTagsDefault: boolean;
+    isManifestsDefault: boolean;
+    taggedVersions: OciTaggedVersionRowView[];
+    taggedVersionsPagination: PaginationView | null;
+    taggedVersionCount: number;
+    manifests: OciManifestRowView[];
+    manifestsPagination: PaginationView | null;
+    tagCount: number;
+    manifestCount: number;
+    notice: string | null;
+    error: string | null;
+    deletion: OciDeletionView | null;
+};
+
+// =====================================================================================================================
+// view model for Level 3 (/oci-ui/repository/:repositoryName/version/:reference): single image version / manifest page.
+type OciVersionView = {
+    repositoryName: string;
+    repositoryUrl: string;
     reference: string;
     shortReference: string;
+    manifestDigest: string;
+    shortManifestDigest: string;
     siblingTags: OciTagPillView[];
     hasSiblingTags: boolean;
     description: string | null;
@@ -162,13 +223,13 @@ type OciRepositoryView = {
     versionDownloads: string;
     updated: TimeView | null;
     size: string;
+    totalBlobSize: string | null;
     referenceOptions: OciReferenceOptionView[];
     hasReferences: boolean;
-    isTagsDefault: boolean;
-    isManifestsDefault: boolean;
-    taggedVersions: OciTaggedVersionRowView[];
-    taggedVersionCount: number;
-    manifests: OciManifestRowView[];
+    descriptorTabLabel: string;
+    descriptorCount: number;
+    childManifests: OciChildManifestRowView[];
+    blobDescriptors: OciBlobDescriptorRowView[];
     annotations: OciAnnotationRowView[];
     annotationCount: number;
     pullByTag: string | null;
@@ -176,11 +237,9 @@ type OciRepositoryView = {
     mediaType: string;
     artifactType: string | null;
     provenance: ProvenanceView;
+    taggedVersionCount: number;
     tagCount: number;
     manifestCount: number;
-    notice: string | null;
-    error: string | null;
-    deletion: OciDeletionView | null;
 };
 
 // =====================================================================================================================
@@ -396,16 +455,15 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // builds a clickable OciTagPillView linking to ?reference=<tag>.
+    // builds a clickable OciTagPillView linking directly to the Level 3 version detail page for tagName.
     private static toTagPillView(
         repositoryName: string,
         tagName: string,
         selectedTagName: string | null,
     ): OciTagPillView {
-        const repositoryPath: string = OciPageController.repositoryUrl(repositoryName);
         const result: OciTagPillView = {
             name: tagName,
-            url: `${repositoryPath}?reference=${encodeURIComponent(tagName)}`,
+            url: OciPageController.versionUrl(repositoryName, tagName),
             isLatestTag: tagName === "latest",
             isShaTag: OciPageController.isShaTag(tagName),
             isSelected: selectedTagName === tagName,
@@ -466,14 +524,38 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    private static annotationRows(manifest: OciManifestEntity): OciAnnotationRowView[] {
-        const entries: Array<[string, string]> = Object.entries(manifest.annotations());
-        const sortedEntries: Array<[string, string]> = entries.sort(([left], [right]) => left.localeCompare(right));
-        const result: OciAnnotationRowView[] = sortedEntries.map(([name, value]) => ({
-            name,
-            value,
-        }));
+    private static versionUrl(repositoryName: string, reference: string): string {
+        const result: string =
+            `/oci-ui/repository/${encodeURIComponent(repositoryName)}/version/${encodeURIComponent(reference)}`;
         return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // combines OCI manifest annotations and image config.Labels into sorted display rows.
+    private static annotationRows(
+        manifest: OciManifestEntity,
+        configLabels: Record<string, string>,
+    ): OciAnnotationRowView[] {
+        const rows: OciAnnotationRowView[] = [];
+        const directAnnotations: Record<string, string> = manifest.annotations();
+        for (const [name, value] of Object.entries(directAnnotations)) {
+            rows.push({
+                name,
+                origin: "manifest",
+                value,
+            });
+        }
+        for (const [name, value] of Object.entries(configLabels)) {
+            if (!(name in directAnnotations)) {
+                rows.push({
+                    name,
+                    origin: "config.Labels",
+                    value,
+                });
+            }
+        }
+        rows.sort((left, right) => left.name.localeCompare(right.name));
+        return rows;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -539,11 +621,13 @@ export class OciPageController {
     private readonly pageRenderer: PageRenderer;
     // searchable repository listing.
     private readonly indexTemplate: PageTemplate<OciIndexView>;
-    // one repository's tags, manifests and pull instructions.
+    // Level 2 container repository overview: tagged versions, manifests, and repository metadata.
     private readonly repositoryTemplate: PageTemplate<OciRepositoryView>;
+    // Level 3 single image version / manifest detail page: layers, descriptors, annotations, and provenance.
+    private readonly versionTemplate: PageTemplate<OciVersionView>;
     // the module's fixed repository entry.
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
-    // download totals shown on both pages.
+    // download totals shown on all OCI pages.
     private readonly downloadStats: DownloadStats;
     // safety-checked soft-deletion of OCI repository pointer records.
     private readonly ociDeletionService: OciDeletionService;
@@ -564,6 +648,7 @@ export class OciPageController {
         this.pageRenderer = pageRenderer;
         this.indexTemplate = pageRenderer.template<OciIndexView>("oci/index.html");
         this.repositoryTemplate = pageRenderer.template<OciRepositoryView>("oci/repository.html");
+        this.versionTemplate = pageRenderer.template<OciVersionView>("oci/version.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
         this.downloadStats = downloadStats;
         this.ociDeletionService = new OciDeletionService();
@@ -594,6 +679,7 @@ export class OciPageController {
             administrator,
             this.deleteBrowserRepository.bind(this),
         );
+        result.get("/oci-ui/repository/:repositoryName/version/:reference", this.version.bind(this));
         result.get("/oci-ui/repository/:repositoryName", this.repository.bind(this));
         return result;
     }
@@ -776,190 +862,19 @@ export class OciPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // serves Level 2 (/oci-ui/repository/:repositoryName), or delegates to Level 3 when ?reference= is explicitly passed.
     private async repository(req: express.Request, res: express.Response): Promise<void> {
         try {
             const repositoryName: string = OciRepository.requireRepositoryName(
                 routeParams.routeParam(req, "repositoryName"),
             );
-            const data: OciRepositoryData = await requestEntityManagers.entityManagerOf<EntityManager>(res)
-                .transactional((entityManager: EntityManager) => this.readRepository(entityManager, repositoryName));
-            if (data.repository === null) {
-                res.status(404).send("OCI repository not found.");
+            const explicitReference: string =
+                typeof req.query.reference === "string" ? req.query.reference.trim() : "";
+            if (explicitReference.length > 0) {
+                await this.renderVersionPage(req, res, repositoryName, explicitReference);
             }
             else {
-                const repository: OciRepositoryDetails = data.repository;
-                const taggedVersions: OciTaggedVersion[] = OciPageController.groupTaggedVersions(repository);
-                const currentVersion: OciTaggedVersion | null = OciPageController.selectCurrentVersion(taggedVersions);
-                const latestManifest: OciManifestEntity | undefined =
-                    repository.manifests[repository.manifests.length - 1];
-                const requestedReference: string = typeof req.query.reference === "string" ? req.query.reference : "";
-                const reference: string =
-                    requestedReference || currentVersion?.primaryTag.name || latestManifest?.digest || "";
-                const selectedTag: OciCatalogTag | null =
-                    repository.tags.find((tag) => tag.name === reference) ?? null;
-                const selectedManifest: OciManifestEntity | null = selectedTag?.manifest
-                    ?? repository.manifests.find((manifest) => manifest.digest === reference)
-                    ?? null;
-                if (selectedManifest === null) {
-                    res.status(404).send("OCI tag or manifest not found.");
-                }
-                else {
-                    const registryHost: string = new URL(requestOrigin.originOf(req)).host;
-                    const imageReference: string = `${registryHost}/${repositoryName}`;
-                    const downloadsByDigest: Map<string, number> = OciPageController.downloadsByManifestDigest(
-                        data.counts,
-                        repository.tags,
-                    );
-                    const totalDownloads: number = data.counts.reduce((sum, count) => sum + count.downloadCount, 0);
-                    const selectedTaggedVersion: OciTaggedVersion | null = taggedVersions.find(
-                        (version) => version.manifest.digest === selectedManifest.digest,
-                    ) ?? null;
-                    const selectedDate: Date =
-                        selectedTaggedVersion?.updatedAt ?? selectedTag?.updatedAt ?? selectedManifest.createdAt;
-                    const manifestsByRecency: OciManifestEntity[] = repository.manifests.slice().reverse();
-                    let pullByTag: string | null = null;
-                    if (selectedTag !== null) {
-                        pullByTag = `docker pull ${imageReference}:${selectedTag.name}`;
-                    }
-                    const selectedTagName: string | null = selectedTag?.name ?? null;
-                    const siblingTags: OciTagPillView[] = (selectedTaggedVersion?.tags ?? [])
-                        .filter((tag) => tag.name !== selectedTagName)
-                        .map((tag) => OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName));
-                    const annotations: OciAnnotationRowView[] = OciPageController.annotationRows(selectedManifest);
-                    const repositoryBaseUrl: string = OciPageController.repositoryUrl(repositoryName);
-                    const tagOptions: OciReferenceOptionView[] = taggedVersions.flatMap((version) =>
-                        version.tags.map((tag) => {
-                            const hasLatestSibling: boolean = version.hasLatestTag && tag.name !== "latest";
-                            const suffix: string = hasLatestSibling ? " (latest)" : "";
-                            return {
-                                label: `tag: ${tag.name}${suffix}`,
-                                url: `${repositoryBaseUrl}?reference=${encodeURIComponent(tag.name)}`,
-                                isCurrent: tag === selectedTag,
-                            };
-                        }),
-                    );
-                    const manifestOptions: OciReferenceOptionView[] = manifestsByRecency.map((manifest) => ({
-                        label: `manifest: ${OciPageController.shortDigest(manifest.digest)}`,
-                        url: `${repositoryBaseUrl}?reference=${encodeURIComponent(manifest.digest)}`,
-                        isCurrent: selectedTag === null && manifest === selectedManifest,
-                    }));
-                    const referenceOptions: OciReferenceOptionView[] = [...tagOptions, ...manifestOptions];
-                    const hasTags: boolean = taggedVersions.length > 0;
-                    const fullReference: string = selectedTag?.name ?? selectedManifest.digest;
-                    let shortReference: string;
-                    if (selectedTag !== null) {
-                        shortReference = selectedTag.name;
-                    }
-                    else {
-                        shortReference = OciPageController.shortDigest(selectedManifest.digest);
-                    }
-                    let deletion: OciDeletionView | null = null;
-                    if (this.authorizationPolicy.canViewAdministration(req.auth)) {
-                        deletion = {
-                            deleteUrl: `${repositoryBaseUrl}/delete`,
-                            repositoryName,
-                            csrfToken: req.loginSession?.csrfToken ?? "",
-                        };
-                    }
-                    const versionByDigest: Map<string, OciTaggedVersion> = new Map(
-                        taggedVersions.map((version) => [version.manifest.digest, version]),
-                    );
-                    const uniqueManifests: Map<string, OciManifestEntity> = new Map([
-                        [selectedManifest.digest, selectedManifest],
-                        ...taggedVersions.map(
-                            (version): [string, OciManifestEntity] => [version.manifest.digest, version.manifest],
-                        ),
-                    ]);
-                    const metadataEntries: Array<[string, OciManifestMetadata]> = await Promise.all(
-                        [...uniqueManifests.entries()].map(
-                            async ([digestKey, manifestItem]): Promise<[string, OciManifestMetadata]> => [
-                                digestKey,
-                                await this.ociRepository.manifestMetadata(manifestItem),
-                            ],
-                        ),
-                    );
-                    const metadataByDigest: Map<string, OciManifestMetadata> = new Map(metadataEntries);
-                    const selectedMetadata: OciManifestMetadata = metadataByDigest.get(selectedManifest.digest)!;
-                    const selectedManifestDownloads: number = downloadsByDigest.get(selectedManifest.digest) ?? 0;
-                    const content: string = this.repositoryTemplate.render({
-                        repositoryName,
-                        reference: fullReference,
-                        shortReference,
-                        siblingTags,
-                        hasSiblingTags: siblingTags.length > 0,
-                        description: selectedMetadata.description,
-                        totalDownloads: totalDownloads.toLocaleString("en-US"),
-                        versionDownloads: selectedManifestDownloads.toLocaleString("en-US"),
-                        updated: timeViewModule.formatTime(selectedDate),
-                        size: OciPageController.formatSize(selectedManifest.size),
-                        referenceOptions,
-                        hasReferences: referenceOptions.length > 0,
-                        isTagsDefault: hasTags,
-                        isManifestsDefault: !hasTags,
-                        taggedVersions: taggedVersions.map((version) => ({
-                            tags: version.tags.map((tag) =>
-                                OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName),
-                            ),
-                            digest: version.manifest.digest,
-                            shortDigest: OciPageController.shortDigest(version.manifest.digest),
-                            digestUrl: `${repositoryBaseUrl}?reference=${encodeURIComponent(version.manifest.digest)}`,
-                            size: OciPageController.formatSize(version.manifest.size),
-                            downloadCount: (downloadsByDigest.get(version.manifest.digest) ?? 0).toLocaleString("en-US"),
-                            updated: timeViewModule.formatTime(version.updatedAt),
-                            provenance: provenanceViewModule.formatProvenance(
-                                metadataByDigest.get(version.manifest.digest)?.source,
-                            ),
-                            isCurrent: version.manifest.digest === selectedManifest.digest,
-                        })),
-                        taggedVersionCount: taggedVersions.length,
-                        manifests: manifestsByRecency.map((manifest) => {
-                            const manifestTags: OciCatalogTag[] = versionByDigest.get(manifest.digest)?.tags ?? [];
-                            return {
-                                digest: manifest.digest,
-                                shortDigest: OciPageController.shortDigest(manifest.digest),
-                                url: `${repositoryBaseUrl}?reference=${encodeURIComponent(manifest.digest)}`,
-                                tags: manifestTags.map((tag) =>
-                                    OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName),
-                                ),
-                                mediaType: manifest.mediaType,
-                                size: OciPageController.formatSize(manifest.size),
-                                downloadCount: (downloadsByDigest.get(manifest.digest) ?? 0).toLocaleString("en-US"),
-                                published: timeViewModule.formatTime(manifest.createdAt),
-                                isCurrent: manifest === selectedManifest,
-                            };
-                        }),
-                        annotations,
-                        annotationCount: annotations.length,
-                        pullByTag,
-                        pullByDigest: `docker pull ${imageReference}@${selectedManifest.digest}`,
-                        mediaType: selectedManifest.mediaType,
-                        artifactType: selectedManifest.artifactType,
-                        provenance: provenanceViewModule.formatProvenance(selectedMetadata.source),
-                        tagCount: repository.tags.length,
-                        manifestCount: repository.manifests.length,
-                        notice: typeof req.query.notice === "string" ? req.query.notice : null,
-                        error: typeof req.query.error === "string" ? req.query.error : null,
-                        deletion,
-                    });
-                    res.type("html").send(
-                        this.pageRenderer.page({
-                            title: repositoryName,
-                            content,
-                            actor: req.auth,
-                            current: {
-                                moduleName: OciModule.mount.moduleName,
-                                repositoryName: OciModule.mount.repositoryName,
-                            },
-                            breadcrumbs: [
-                                {
-                                    label: "OCI",
-                                    url: "/oci-ui",
-                                },
-                                {label: repositoryName},
-                            ],
-                        }),
-                    );
-                }
+                await this.renderRepositoryOverview(req, res, repositoryName);
             }
         }
         catch (error: unknown) {
@@ -969,6 +884,383 @@ export class OciPageController {
             else {
                 console.error("Unable to read the OCI browser repository", error);
                 res.status(500).send("Unable to read this OCI repository.");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serves Level 3 (/oci-ui/repository/:repositoryName/version/:reference) for one image tag or manifest digest.
+    private async version(req: express.Request, res: express.Response): Promise<void> {
+        try {
+            const repositoryName: string = OciRepository.requireRepositoryName(
+                routeParams.routeParam(req, "repositoryName"),
+            );
+            const reference: string = routeParams.routeParam(req, "reference").trim();
+            await this.renderVersionPage(req, res, repositoryName, reference);
+        }
+        catch (error: unknown) {
+            if (error instanceof OciError) {
+                res.status(error.status).send(error.message);
+            }
+            else {
+                console.error("Unable to read the OCI browser image version", error);
+                res.status(500).send("Unable to read this OCI image version.");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // renders Level 2 container repository overview with consolidated tagged versions, manifests, and repository dossier.
+    private async renderRepositoryOverview(
+        req: express.Request,
+        res: express.Response,
+        repositoryName: string,
+    ): Promise<void> {
+        const data: OciRepositoryData = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+            .transactional((entityManager: EntityManager) => this.readRepository(entityManager, repositoryName));
+        if (data.repository === null) {
+            res.status(404).send("OCI repository not found.");
+        }
+        else {
+            const repository: OciRepositoryDetails = data.repository;
+            const taggedVersions: OciTaggedVersion[] = OciPageController.groupTaggedVersions(repository);
+            const currentVersion: OciTaggedVersion | null = OciPageController.selectCurrentVersion(taggedVersions);
+            const latestManifest: OciManifestEntity | undefined =
+                repository.manifests[repository.manifests.length - 1];
+            const chosenManifest: OciManifestEntity | undefined = currentVersion?.manifest ?? latestManifest;
+            const registryHost: string = new URL(requestOrigin.originOf(req)).host;
+            const imageReference: string = `${registryHost}/${repositoryName}`;
+            const downloadsByDigest: Map<string, number> = OciPageController.downloadsByManifestDigest(
+                data.counts,
+                repository.tags,
+            );
+            const totalDownloads: number = data.counts.reduce((sum, count) => sum + count.downloadCount, 0);
+            const manifestsByRecency: OciManifestEntity[] = repository.manifests.slice().reverse();
+            const repositoryBaseUrl: string = OciPageController.repositoryUrl(repositoryName);
+
+            let currentReferenceLabel: string | null = null;
+            let currentVersionUrl: string | null = null;
+            let defaultPullCaption: string = "Pull latest release";
+            let defaultPullCommand: string | null = null;
+            let updatedDate: Date | null = null;
+
+            if (currentVersion !== null) {
+                currentReferenceLabel = currentVersion.primaryTag.name;
+                currentVersionUrl = OciPageController.versionUrl(repositoryName, currentVersion.primaryTag.name);
+                defaultPullCaption = `Pull ${currentVersion.primaryTag.name}`;
+                defaultPullCommand = `docker pull ${imageReference}:${currentVersion.primaryTag.name}`;
+                updatedDate = currentVersion.updatedAt;
+            }
+            else if (latestManifest !== undefined) {
+                currentReferenceLabel = OciPageController.shortDigest(latestManifest.digest);
+                currentVersionUrl = OciPageController.versionUrl(repositoryName, latestManifest.digest);
+                defaultPullCaption = "Pull latest manifest by digest";
+                defaultPullCommand = `docker pull ${imageReference}@${latestManifest.digest}`;
+                updatedDate = latestManifest.createdAt;
+            }
+
+            let deletion: OciDeletionView | null = null;
+            if (this.authorizationPolicy.canViewAdministration(req.auth)) {
+                deletion = {
+                    deleteUrl: `${repositoryBaseUrl}/delete`,
+                    repositoryName,
+                    csrfToken: req.loginSession?.csrfToken ?? "",
+                };
+            }
+
+            const versionByDigest: Map<string, OciTaggedVersion> = new Map(
+                taggedVersions.map((version) => [version.manifest.digest, version]),
+            );
+            const uniqueManifests: Map<string, OciManifestEntity> = new Map();
+            if (chosenManifest !== undefined) {
+                uniqueManifests.set(chosenManifest.digest, chosenManifest);
+            }
+            for (const version of taggedVersions) {
+                uniqueManifests.set(version.manifest.digest, version.manifest);
+            }
+            const metadataEntries: Array<[string, OciManifestMetadata]> = await Promise.all(
+                [...uniqueManifests.entries()].map(
+                    async ([digestKey, manifestItem]): Promise<[string, OciManifestMetadata]> => [
+                        digestKey,
+                        await this.ociRepository.manifestMetadata(manifestItem),
+                    ],
+                ),
+            );
+            const metadataByDigest: Map<string, OciManifestMetadata> = new Map(metadataEntries);
+            const chosenMetadata: OciManifestMetadata | undefined = chosenManifest !== undefined
+                ? metadataByDigest.get(chosenManifest.digest)
+                : undefined;
+            const hasTags: boolean = taggedVersions.length > 0;
+            const allTaggedVersionRows: OciTaggedVersionRowView[] = taggedVersions.map((version) => ({
+                tags: version.tags.map((tag) =>
+                    OciPageController.toTagPillView(repositoryName, tag.name, null),
+                ),
+                primaryUrl: OciPageController.versionUrl(repositoryName, version.primaryTag.name),
+                digest: version.manifest.digest,
+                shortDigest: OciPageController.shortDigest(version.manifest.digest),
+                digestUrl: OciPageController.versionUrl(repositoryName, version.manifest.digest),
+                size: OciPageController.formatSize(version.manifest.size),
+                downloadCount: (downloadsByDigest.get(version.manifest.digest) ?? 0).toLocaleString("en-US"),
+                updated: timeViewModule.formatTime(version.updatedAt),
+                provenance: provenanceViewModule.formatProvenance(
+                    metadataByDigest.get(version.manifest.digest)?.source,
+                ),
+                isCurrent: currentVersion !== null && version.manifest.digest === currentVersion.manifest.digest,
+            }));
+            const paginatedTaggedVersions: PaginatedSlice<OciTaggedVersionRowView> = paginationViewModule.paginateItems(
+                allTaggedVersionRows,
+                req.query.page,
+                paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                "tagged version",
+                "tagged versions",
+                (page: number): string => (page > 1 ? `${repositoryBaseUrl}?page=${page}` : repositoryBaseUrl),
+            );
+            const allManifestRows: OciManifestRowView[] = manifestsByRecency.map((manifest) => {
+                const manifestTags: OciCatalogTag[] = versionByDigest.get(manifest.digest)?.tags ?? [];
+                return {
+                    digest: manifest.digest,
+                    shortDigest: OciPageController.shortDigest(manifest.digest),
+                    url: OciPageController.versionUrl(repositoryName, manifest.digest),
+                    tags: manifestTags.map((tag) =>
+                        OciPageController.toTagPillView(repositoryName, tag.name, null),
+                    ),
+                    mediaType: manifest.mediaType,
+                    size: OciPageController.formatSize(manifest.size),
+                    downloadCount: (downloadsByDigest.get(manifest.digest) ?? 0).toLocaleString("en-US"),
+                    published: timeViewModule.formatTime(manifest.createdAt),
+                    isCurrent: chosenManifest !== undefined && manifest.digest === chosenManifest.digest,
+                };
+            });
+            const paginatedManifests: PaginatedSlice<OciManifestRowView> = paginationViewModule.paginateItems(
+                allManifestRows,
+                req.query.manifestPage,
+                paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                "manifest",
+                "manifests",
+                (page: number): string =>
+                    page > 1 ? `${repositoryBaseUrl}?manifestPage=${page}#manifests` : `${repositoryBaseUrl}#manifests`,
+            );
+
+            const content: string = this.repositoryTemplate.render({
+                repositoryName,
+                description: chosenMetadata?.description ?? null,
+                tagSummary: OciPageController.countLabel(repository.tags.length, "tag"),
+                manifestSummary: OciPageController.countLabel(repository.manifests.length, "manifest"),
+                currentReferenceLabel,
+                currentVersionUrl,
+                defaultPullCaption,
+                defaultPullCommand,
+                totalDownloads: totalDownloads.toLocaleString("en-US"),
+                updated: updatedDate !== null ? timeViewModule.formatTime(updatedDate) : null,
+                provenance: provenanceViewModule.formatProvenance(chosenMetadata?.source),
+                isTagsDefault: hasTags,
+                isManifestsDefault: !hasTags,
+                taggedVersions: paginatedTaggedVersions.items,
+                taggedVersionsPagination: paginatedTaggedVersions.pagination,
+                taggedVersionCount: taggedVersions.length,
+                manifests: paginatedManifests.items,
+                manifestsPagination: paginatedManifests.pagination,
+                tagCount: repository.tags.length,
+                manifestCount: repository.manifests.length,
+                notice: typeof req.query.notice === "string" ? req.query.notice : null,
+                error: typeof req.query.error === "string" ? req.query.error : null,
+                deletion,
+            });
+            res.type("html").send(
+                this.pageRenderer.page({
+                    title: repositoryName,
+                    content,
+                    actor: req.auth,
+                    current: {
+                        moduleName: OciModule.mount.moduleName,
+                        repositoryName: OciModule.mount.repositoryName,
+                    },
+                    breadcrumbs: [
+                        {
+                            label: "OCI",
+                            url: "/oci-ui",
+                        },
+                        {label: repositoryName},
+                    ],
+                }),
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // renders Level 3 detail page for one selected tag or manifest digest inside repositoryName.
+    private async renderVersionPage(
+        req: express.Request,
+        res: express.Response,
+        repositoryName: string,
+        reference: string,
+    ): Promise<void> {
+        const data: OciRepositoryData = await requestEntityManagers.entityManagerOf<EntityManager>(res)
+            .transactional((entityManager: EntityManager) => this.readRepository(entityManager, repositoryName));
+        if (data.repository === null) {
+            res.status(404).send("OCI repository not found.");
+        }
+        else {
+            const repository: OciRepositoryDetails = data.repository;
+            const taggedVersions: OciTaggedVersion[] = OciPageController.groupTaggedVersions(repository);
+            const selectedTag: OciCatalogTag | null =
+                repository.tags.find((tag) => tag.name === reference) ?? null;
+            const selectedManifest: OciManifestEntity | null = selectedTag?.manifest
+                ?? repository.manifests.find((manifest) => manifest.digest === reference)
+                ?? null;
+            if (selectedManifest === null) {
+                res.status(404).send("OCI tag or manifest not found.");
+            }
+            else {
+                const registryHost: string = new URL(requestOrigin.originOf(req)).host;
+                const imageReference: string = `${registryHost}/${repositoryName}`;
+                const downloadsByDigest: Map<string, number> = OciPageController.downloadsByManifestDigest(
+                    data.counts,
+                    repository.tags,
+                );
+                const totalDownloads: number = data.counts.reduce((sum, count) => sum + count.downloadCount, 0);
+                const selectedTaggedVersion: OciTaggedVersion | null = taggedVersions.find(
+                    (version) => version.manifest.digest === selectedManifest.digest,
+                ) ?? null;
+                const selectedDate: Date =
+                    selectedTaggedVersion?.updatedAt ?? selectedTag?.updatedAt ?? selectedManifest.createdAt;
+                const manifestsByRecency: OciManifestEntity[] = repository.manifests.slice().reverse();
+                let pullByTag: string | null = null;
+                if (selectedTag !== null) {
+                    pullByTag = `docker pull ${imageReference}:${selectedTag.name}`;
+                }
+                const selectedTagName: string | null = selectedTag?.name ?? null;
+                const siblingTags: OciTagPillView[] = (selectedTaggedVersion?.tags ?? [])
+                    .filter((tag) => tag.name !== selectedTagName)
+                    .map((tag) => OciPageController.toTagPillView(repositoryName, tag.name, selectedTagName));
+                const repositoryBaseUrl: string = OciPageController.repositoryUrl(repositoryName);
+                const tagOptions: OciReferenceOptionView[] = taggedVersions.flatMap((version) =>
+                    version.tags.map((tag) => {
+                        const hasLatestSibling: boolean = version.hasLatestTag && tag.name !== "latest";
+                        const suffix: string = hasLatestSibling ? " (latest)" : "";
+                        return {
+                            label: `tag: ${tag.name}${suffix}`,
+                            url: OciPageController.versionUrl(repositoryName, tag.name),
+                            isCurrent: tag === selectedTag,
+                        };
+                    }),
+                );
+                const manifestOptions: OciReferenceOptionView[] = manifestsByRecency.map((manifest) => ({
+                    label: `manifest: ${OciPageController.shortDigest(manifest.digest)}`,
+                    url: OciPageController.versionUrl(repositoryName, manifest.digest),
+                    isCurrent: selectedTag === null && manifest === selectedManifest,
+                }));
+                const referenceOptions: OciReferenceOptionView[] = [...tagOptions, ...manifestOptions];
+                const fullReference: string = selectedTag?.name ?? selectedManifest.digest;
+                let shortReference: string;
+                if (selectedTag !== null) {
+                    shortReference = selectedTag.name;
+                }
+                else {
+                    shortReference = OciPageController.shortDigest(selectedManifest.digest);
+                }
+
+                const inspection: OciManifestInspection = await this.ociRepository.inspectManifest(selectedManifest);
+                const annotations: OciAnnotationRowView[] = OciPageController.annotationRows(
+                    selectedManifest,
+                    inspection.configLabels,
+                );
+                const childManifests: OciChildManifestRowView[] = inspection.childManifests.map((child, index) => ({
+                    platformLabel: child.platform ?? `manifest #${index + 1}`,
+                    digest: child.digest,
+                    shortDigest: OciPageController.shortDigest(child.digest),
+                    url: OciPageController.versionUrl(repositoryName, child.digest),
+                    mediaType: child.mediaType,
+                    size: OciPageController.formatSize(child.size),
+                }));
+                const blobDescriptors: OciBlobDescriptorRowView[] = [];
+                let totalBlobBytes: number = 0;
+                if (inspection.configDescriptor !== null) {
+                    totalBlobBytes += inspection.configDescriptor.size;
+                    blobDescriptors.push({
+                        role: "Config",
+                        isConfig: true,
+                        digest: inspection.configDescriptor.digest.value,
+                        shortDigest: OciPageController.shortDigest(inspection.configDescriptor.digest.value),
+                        mediaType: inspection.configDescriptor.mediaType,
+                        size: OciPageController.formatSize(inspection.configDescriptor.size),
+                    });
+                }
+                inspection.layerDescriptors.forEach((layer, index) => {
+                    totalBlobBytes += layer.size;
+                    blobDescriptors.push({
+                        role: `Layer ${index + 1}`,
+                        isConfig: false,
+                        digest: layer.digest.value,
+                        shortDigest: OciPageController.shortDigest(layer.digest.value),
+                        mediaType: layer.mediaType,
+                        size: OciPageController.formatSize(layer.size),
+                    });
+                });
+
+                const isMultiPlatformIndex: boolean = childManifests.length > 0;
+                const descriptorTabLabel: string = isMultiPlatformIndex ? "Platform Manifests" : "Config & Layers";
+                const descriptorCount: number = isMultiPlatformIndex ? childManifests.length : blobDescriptors.length;
+                let totalBlobSize: string | null = null;
+                if (totalBlobBytes > 0) {
+                    totalBlobSize = OciPageController.formatSize(totalBlobBytes);
+                }
+                const selectedManifestDownloads: number = downloadsByDigest.get(selectedManifest.digest) ?? 0;
+
+                const content: string = this.versionTemplate.render({
+                    repositoryName,
+                    repositoryUrl: repositoryBaseUrl,
+                    reference: fullReference,
+                    shortReference,
+                    manifestDigest: selectedManifest.digest,
+                    shortManifestDigest: OciPageController.shortDigest(selectedManifest.digest),
+                    siblingTags,
+                    hasSiblingTags: siblingTags.length > 0,
+                    description: inspection.description,
+                    totalDownloads: totalDownloads.toLocaleString("en-US"),
+                    versionDownloads: selectedManifestDownloads.toLocaleString("en-US"),
+                    updated: timeViewModule.formatTime(selectedDate),
+                    size: OciPageController.formatSize(selectedManifest.size),
+                    totalBlobSize,
+                    referenceOptions,
+                    hasReferences: referenceOptions.length > 0,
+                    descriptorTabLabel,
+                    descriptorCount,
+                    childManifests,
+                    blobDescriptors,
+                    annotations,
+                    annotationCount: annotations.length,
+                    pullByTag,
+                    pullByDigest: `docker pull ${imageReference}@${selectedManifest.digest}`,
+                    mediaType: selectedManifest.mediaType,
+                    artifactType: selectedManifest.artifactType,
+                    provenance: provenanceViewModule.formatProvenance(inspection.source),
+                    taggedVersionCount: taggedVersions.length,
+                    tagCount: repository.tags.length,
+                    manifestCount: repository.manifests.length,
+                });
+                res.type("html").send(
+                    this.pageRenderer.page({
+                        title: `${repositoryName}:${shortReference}`,
+                        content,
+                        actor: req.auth,
+                        current: {
+                            moduleName: OciModule.mount.moduleName,
+                            repositoryName: OciModule.mount.repositoryName,
+                        },
+                        breadcrumbs: [
+                            {
+                                label: "OCI",
+                                url: "/oci-ui",
+                            },
+                            {
+                                label: repositoryName,
+                                url: repositoryBaseUrl,
+                            },
+                            {label: shortReference},
+                        ],
+                    }),
+                );
             }
         }
     }

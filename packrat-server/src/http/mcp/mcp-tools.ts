@@ -1271,7 +1271,7 @@ export class McpTools {
                         publishedAt: release.published.publishedAt.toISOString(),
                         publishedBy: release.published.publishedBy || null,
                         transactionId: release.published.transactionId,
-                        source: release.published.source,
+                        source: release.effectiveSource(),
                         downloadCount: countsByVersion.get(release.version.text)?.downloadCount ?? 0,
                         fileCount: 1,
                     }));
@@ -1745,7 +1745,7 @@ export class McpTools {
                         publishedAt: release.published.publishedAt.toISOString(),
                         publishedBy: release.published.publishedBy || null,
                         transactionId: release.published.transactionId,
-                        source: release.published.source,
+                        source: release.effectiveSource(),
                         totalDownloads: versionDownloads?.downloadCount ?? 0,
                         files: [
                             {

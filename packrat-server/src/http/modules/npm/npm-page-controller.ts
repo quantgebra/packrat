@@ -1,9 +1,11 @@
 // this lets people browse npm packages with normal pages, links and a search form: the package list, the
-// repositories page, and one package's page with its versions, dependencies, tarball and install instructions. Everything
-// shown is read from the catalog and the manifest kept for each tarball; nothing is stored for the pages.
+// repositories page, a package's paginated versions overview (Level 2), and one version's detail page (Level 3).
+// Everything shown is read from the catalog and the manifest kept for each tarball; nothing is stored for the pages.
 
 import * as express from "express";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -30,10 +32,11 @@ type NpmSortOptionView = {
 };
 
 // =====================================================================================================================
-// one package row on the list: the package's latest version and its total downloads.
+// one package row on the list: links to Level 2 package overview and Level 3 latest version detail.
 type NpmPackageRowView = {
     name: string;
     url: string;
+    latestVersionUrl: string;
     description: string | null;
     keywords: string[];
     hasKeywords: boolean;
@@ -58,10 +61,11 @@ type NpmIndexView = {
 };
 
 // =====================================================================================================================
-// one row on the Versions tab, newest first.
+// one row on the Level 2 Versions table and in the Level 3 version selector, newest first.
 type NpmVersionRowView = {
     version: string;
     url: string;
+    provenance: ProvenanceView;
     downloadCount: string;
     barWidth: number;
     published: string;
@@ -71,9 +75,33 @@ type NpmVersionRowView = {
 };
 
 // =====================================================================================================================
-// what views/npm/package.html is filled from: the selected version, its tarball, and the package's other versions.
+// what views/npm/package-versions.html (Level 2) is filled from: all versions of one package, paginated.
+type NpmPackageOverviewView = {
+    name: string;
+    description: string | null;
+    latestVersion: string;
+    latestVersionUrl: string;
+    totalDownloads: string;
+    versionCount: number;
+    versionWord: string;
+    versions: NpmVersionRowView[];
+    pagination: PaginationView | null;
+    npmrc: string;
+    install: string;
+    author: string | null;
+    license: string | null;
+    homepage: string | null;
+    repositoryUrl: string | null;
+    keywords: string | null;
+    shortCommit: string | null;
+    provenance: ProvenanceView;
+};
+
+// =====================================================================================================================
+// what views/npm/package.html (Level 3) is filled from: one selected version, its tarball, and dependencies.
 type NpmPackageView = {
     name: string;
+    packageOverviewUrl: string;
     version: string;
     isLatest: boolean;
     description: string | null;
@@ -113,7 +141,7 @@ type LatestReleasesAndDownloads = {
 };
 
 // =====================================================================================================================
-// what a package's page shows: its versions and their download sums.
+// what a package's pages show: its versions and their download sums.
 type ReleasesAndDownloads = {
     releases: NpmRelease[];
     counts: PackageVersionDownloads[];
@@ -127,7 +155,7 @@ type NpmSortableRelease = {
 };
 
 // =====================================================================================================================
-// the npm browser pages: the package list, the repositories page, and one package's details.
+// the npm browser pages: the package list, the repositories page, package versions overview, and version detail.
 export class NpmPageController {
 
     // =================================================================================================================
@@ -150,10 +178,26 @@ export class NpmPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the browser address of a package's page, optionally for one version.
-    private static packageUrl(packageName: NpmPackageName, version: string | null = null): string {
-        const query: string = version !== null ? `?version=${encodeURIComponent(version)}` : "";
-        const result: string = `/npm-ui/package/${packageName.fullName}${query}`;
+    // the browser address of a package's Level 2 overview page (all versions).
+    private static packageOverviewUrl(packageName: NpmPackageName): string {
+        const result: string = `/npm-ui/package/${packageName.fullName}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the browser address of a package version's Level 3 detail page.
+    private static versionDetailUrl(packageName: NpmPackageName, version: string): string {
+        const result: string = `/npm-ui/package/${packageName.fullName}/version/${encodeURIComponent(version)}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // parse a scoped or unscoped package name from Express route parameters.
+    private static parsedRouteName(req: express.Request): NpmPackageName | null {
+        const scope: string = routeParams.routeParam(req, "scope");
+        const nameParam: string = routeParams.routeParam(req, "name");
+        const written: string = scope !== "" ? `${scope}/${nameParam}` : nameParam;
+        const result: NpmPackageName | null = NpmPackageName.parse(written);
         return result;
     }
 
@@ -204,20 +248,26 @@ export class NpmPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the package's versions newest first, with their downloads as numbers and as a bar against the busiest version.
-    private static versionRows(newestFirst: NpmRelease[], selected: NpmRelease, latest: NpmRelease, counts: PackageVersionDownloads[]): NpmVersionRowView[] {
+    // the package's versions newest first, with their provenance and downloads as numbers and as a bar.
+    private static versionRows(
+        newestFirst: NpmRelease[],
+        selected: NpmRelease | null,
+        latest: NpmRelease,
+        counts: PackageVersionDownloads[],
+    ): NpmVersionRowView[] {
         const countsByVersion: Map<string, number> = new Map(counts.map((entry) => [entry.version, entry.downloadCount]));
         const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
         const result: NpmVersionRowView[] = newestFirst.map((release) => {
             const downloadCount: number = countsByVersion.get(release.version.text) ?? 0;
             const row: NpmVersionRowView = {
                 version: release.version.text,
-                url: NpmPageController.packageUrl(release.packageName, release.version.text),
+                url: NpmPageController.versionDetailUrl(release.packageName, release.version.text),
+                provenance: provenanceViewModule.formatProvenance(release.effectiveSource()),
                 downloadCount: downloadCount.toLocaleString("en-US"),
                 barWidth: maxDownloads > 0 ? Math.max(3, Math.round(downloadCount / maxDownloads * 100)) : 0,
                 published: release.published.publishedAt.toISOString().slice(0, 10),
                 publishedBy: release.published.publishedBy,
-                isCurrent: release === selected,
+                isCurrent: selected !== null && release === selected,
                 isLatest: release === latest,
             };
             return row;
@@ -240,19 +290,28 @@ export class NpmPageController {
     private readonly downloadStats: DownloadStats;
     // the package list template.
     private readonly indexTemplate: PageTemplate<NpmIndexView>;
-    // the package page template.
+    // the Level 2 package overview (all versions) template.
+    private readonly packageOverviewTemplate: PageTemplate<NpmPackageOverviewView>;
+    // the Level 3 single version page template.
     private readonly packageTemplate: PageTemplate<NpmPackageView>;
     // the repositories page template.
     private readonly repositoriesTemplate: PageTemplate<RepositoryIndexView>;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(entityManager: EntityManager, npmRepository: NpmRepository, authController: AuthController, pageRenderer: PageRenderer, downloadStats: DownloadStats) {
+    constructor(
+        entityManager: EntityManager,
+        npmRepository: NpmRepository,
+        authController: AuthController,
+        pageRenderer: PageRenderer,
+        downloadStats: DownloadStats,
+    ) {
         this.entityManager = entityManager;
         this.npmRepository = npmRepository;
         this.authController = authController;
         this.pageRenderer = pageRenderer;
         this.downloadStats = downloadStats;
         this.indexTemplate = pageRenderer.template<NpmIndexView>("npm/index.html");
+        this.packageOverviewTemplate = pageRenderer.template<NpmPackageOverviewView>("npm/package-versions.html");
         this.packageTemplate = pageRenderer.template<NpmPackageView>("npm/package.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
     }
@@ -264,6 +323,11 @@ export class NpmPageController {
         const browser: express.RequestHandler = this.authController.requireBrowserUser.bind(this.authController);
         result.get("/npm-ui", browser, this.endpoint(this.index));
         result.get("/npm-ui/repositories", browser, this.repositoriesPage.bind(this));
+        result.get(
+            ["/npm-ui/package/:name/version/:version", "/npm-ui/package/:scope/:name/version/:version"],
+            browser,
+            this.endpoint(this.packageVersion),
+        );
         result.get(["/npm-ui/package/:name", "/npm-ui/package/:scope/:name"], browser, this.endpoint(this.package));
         return result;
     }
@@ -273,49 +337,6 @@ export class NpmPageController {
     private endpoint(handler: (req: express.Request, res: express.Response) => Promise<void>): express.RequestHandler {
         const result: express.RequestHandler = (req: express.Request, res: express.Response, next: express.NextFunction): void => {
             void handler.call(this, req, res).catch((error: unknown) => next(error));
-        };
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // the registry's download sums, none when the counter store is unavailable.
-    private async repositoryCounts(entityManager: EntityManager): Promise<RepositoryVersionDownloads[]> {
-        let result: RepositoryVersionDownloads[];
-        try {
-            result = await this.downloadStats.countsForRepository(entityManager, NpmModule.mount);
-        }
-        catch {
-            result = [];
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // the latest version of every published package, by name.
-    private async latestReleases(entityManager: EntityManager): Promise<NpmRelease[]> {
-        const result: NpmRelease[] = [];
-        const packageNames: string[] = await this.npmRepository.packageNames(entityManager);
-        const parsedNames: NpmPackageName[] = packageNames
-            .map((packageName) => NpmPackageName.parse(packageName))
-            .filter((name): name is NpmPackageName => name !== null);
-        const releasesByPackage: Map<string, NpmRelease[]> = await this.npmRepository.releasesByPackage(entityManager, parsedNames);
-        for (const releases of releasesByPackage.values()) {
-            const latest: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
-            const release: NpmRelease | undefined = releases.find((candidate) => candidate.version.text === latest?.text);
-            if (release !== undefined) {
-                result.push(release);
-            }
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // the latest version of every published package and the registry's download sums, read in the request's
-    // transaction.
-    private async indexPage(entityManager: EntityManager): Promise<LatestReleasesAndDownloads> {
-        const result: LatestReleasesAndDownloads = {
-            latest: await this.latestReleases(entityManager),
-            counts: await this.repositoryCounts(entityManager),
         };
         return result;
     }
@@ -354,7 +375,8 @@ export class NpmPageController {
             const keywords: string[] = NpmPackageDetails.from(release.manifest).keywords;
             const row: NpmPackageRowView = {
                 name: release.packageName.fullName,
-                url: NpmPageController.packageUrl(release.packageName),
+                url: NpmPageController.packageOverviewUrl(release.packageName),
+                latestVersionUrl: NpmPageController.versionDetailUrl(release.packageName, release.version.text),
                 description: release.manifest.description ?? null,
                 keywords,
                 hasKeywords: keywords.length > 0,
@@ -395,6 +417,49 @@ export class NpmPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // the latest version of every published package and the registry's download sums, read in the request's
+    // transaction.
+    private async indexPage(entityManager: EntityManager): Promise<LatestReleasesAndDownloads> {
+        const result: LatestReleasesAndDownloads = {
+            latest: await this.latestReleases(entityManager),
+            counts: await this.repositoryCounts(entityManager),
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the latest version of every published package, by name.
+    private async latestReleases(entityManager: EntityManager): Promise<NpmRelease[]> {
+        const result: NpmRelease[] = [];
+        const packageNames: string[] = await this.npmRepository.packageNames(entityManager);
+        const parsedNames: NpmPackageName[] = packageNames
+            .map((packageName) => NpmPackageName.parse(packageName))
+            .filter((name): name is NpmPackageName => name !== null);
+        const releasesByPackage: Map<string, NpmRelease[]> = await this.npmRepository.releasesByPackage(entityManager, parsedNames);
+        for (const releases of releasesByPackage.values()) {
+            const latest: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
+            const release: NpmRelease | undefined = releases.find((candidate) => candidate.version.text === latest?.text);
+            if (release !== undefined) {
+                result.push(release);
+            }
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the registry's download sums, none when the counter store is unavailable.
+    private async repositoryCounts(entityManager: EntityManager): Promise<RepositoryVersionDownloads[]> {
+        let result: RepositoryVersionDownloads[];
+        try {
+            result = await this.downloadStats.countsForRepository(entityManager, NpmModule.mount);
+        }
+        catch {
+            result = [];
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // list the module's single registry.
     private repositoriesPage(req: express.Request, res: express.Response): void {
         const content: string = this.repositoriesTemplate.render({
@@ -421,6 +486,169 @@ export class NpmPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // serve Level 2 (/npm-ui/package/...) or delegate to Level 3 when ?version= is explicitly provided.
+    private async package(req: express.Request, res: express.Response): Promise<void> {
+        const name: NpmPackageName | null = NpmPageController.parsedRouteName(req);
+        if (name === null) {
+            res.status(400).send("Invalid package name.");
+        }
+        else if (typeof req.query.version === "string") {
+            await this.renderVersionPage(req, res, name, req.query.version.trim());
+        }
+        else {
+            await this.renderPackageOverview(req, res, name);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serve Level 3 (/npm-ui/package/.../version/:version) for one specific npm release.
+    private async packageVersion(req: express.Request, res: express.Response): Promise<void> {
+        const name: NpmPackageName | null = NpmPageController.parsedRouteName(req);
+        if (name === null) {
+            res.status(400).send("Invalid package name.");
+        }
+        else {
+            const version: string = routeParams.routeParam(req, "version").trim();
+            await this.renderVersionPage(req, res, name, version);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 2 (/npm-ui/package/...): paginated table of all versions of an npm package.
+    private async renderPackageOverview(
+        req: express.Request,
+        res: express.Response,
+        name: NpmPackageName,
+    ): Promise<void> {
+        const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+            (entityManager: EntityManager) => this.packagePage(entityManager, name),
+        );
+        const releases: NpmRelease[] = read.releases;
+        const newestFirst: NpmRelease[] = releases.slice().reverse();
+        const latestVersion: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
+        const latest: NpmRelease | undefined = releases.find((release) => release.version.text === latestVersion?.text);
+        if (latest === undefined) {
+            res.status(404).send("Package version not found.");
+        }
+        else {
+            const details: NpmPackageDetails = NpmPackageDetails.from(latest.manifest);
+            const totalDownloads: number = read.counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+            const registry: string = `${requestOrigin.originOf(req)}${NpmModule.mount.path}/`;
+            const registryKey: string = latest.packageName.scope !== null ? `@${latest.packageName.scope}:registry` : "registry";
+            const provenance: ProvenanceView = provenanceViewModule.formatProvenance(latest.effectiveSource());
+            const githubCommit: string | null =
+                provenance.commitSha ?? details.gitHead ?? NpmPackageDetails.commitFromVersion(latest.version.text);
+            const shortCommit: string | null =
+                provenance.shortCommitSha ?? (githubCommit !== null ? githubCommit.slice(0, 7) : null);
+            const overviewUrl: string = NpmPageController.packageOverviewUrl(name);
+            const allRows: NpmVersionRowView[] = NpmPageController.versionRows(newestFirst, null, latest, read.counts);
+            const paginated: PaginatedSlice<NpmVersionRowView> = paginationViewModule.paginateItems(
+                allRows,
+                req.query.page,
+                paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+                "version",
+                "versions",
+                (page: number): string => (page > 1 ? `${overviewUrl}?page=${page}` : overviewUrl),
+            );
+            const content: string = this.packageOverviewTemplate.render({
+                name: latest.packageName.fullName,
+                description: latest.manifest.description ?? null,
+                latestVersion: latest.version.text,
+                latestVersionUrl: NpmPageController.versionDetailUrl(name, latest.version.text),
+                totalDownloads: totalDownloads.toLocaleString("en-US"),
+                versionCount: newestFirst.length,
+                versionWord: newestFirst.length === 1 ? "version" : "versions",
+                versions: paginated.items,
+                pagination: paginated.pagination,
+                npmrc: `${registryKey}=${registry}\n${registry.replace(/^https?:/, "")}:_authToken=YOUR_API_KEY`,
+                install: `npm install ${latest.packageName.fullName}@${latest.version.text}`,
+                author: details.author,
+                license: details.license,
+                homepage: details.homepage,
+                repositoryUrl: details.repositoryUrl,
+                keywords: details.keywords.length > 0 ? details.keywords.join(", ") : null,
+                shortCommit,
+                provenance,
+            });
+            res.type("html").send(
+                this.pageRenderer.page({
+                    title: name.fullName,
+                    content,
+                    actor: req.auth,
+                    current: {
+                        moduleName: NpmModule.mount.moduleName,
+                        repositoryName: NpmModule.mount.repositoryName,
+                    },
+                    breadcrumbs: [
+                        {
+                            label: "npm",
+                            url: "/npm-ui",
+                        },
+                        {label: name.fullName},
+                    ],
+                }),
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // render Level 3 (/npm-ui/package/.../version/:version): single npm package version detail page.
+    private async renderVersionPage(
+        req: express.Request,
+        res: express.Response,
+        name: NpmPackageName,
+        wantedVersion: string,
+    ): Promise<void> {
+        const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+            (entityManager: EntityManager) => this.packagePage(entityManager, name),
+        );
+        const releases: NpmRelease[] = read.releases;
+        const newestFirst: NpmRelease[] = releases.slice().reverse();
+        const latestVersion: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
+        const latest: NpmRelease | undefined = releases.find((release) => release.version.text === latestVersion?.text);
+        const selected: NpmRelease | undefined = releases.find((release) => release.version.text === wantedVersion);
+        if (selected === undefined || latest === undefined) {
+            res.status(404).send("Package version not found.");
+        }
+        else {
+            const view: NpmPackageView = this.packageView(req, newestFirst, selected, latest, read.counts);
+            const content: string = this.packageTemplate.render(view);
+            res.type("html").send(
+                this.pageRenderer.page({
+                    title: `${name.fullName}@${selected.version.text}`,
+                    content,
+                    actor: req.auth,
+                    current: {
+                        moduleName: NpmModule.mount.moduleName,
+                        repositoryName: NpmModule.mount.repositoryName,
+                    },
+                    breadcrumbs: [
+                        {
+                            label: "npm",
+                            url: "/npm-ui",
+                        },
+                        {
+                            label: name.fullName,
+                            url: view.packageOverviewUrl,
+                        },
+                        {label: selected.version.text},
+                    ],
+                }),
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // a package's published versions and download sums, read in the request's transaction.
+    private async packagePage(entityManager: EntityManager, name: NpmPackageName): Promise<ReleasesAndDownloads> {
+        const result: ReleasesAndDownloads = {
+            releases: await this.npmRepository.releases(entityManager, name),
+            counts: await this.packageCounts(entityManager, name),
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // one package's download sums by version, none when the counter store is unavailable.
     private async packageCounts(entityManager: EntityManager, packageName: NpmPackageName): Promise<PackageVersionDownloads[]> {
         let result: PackageVersionDownloads[];
@@ -434,8 +662,14 @@ export class NpmPageController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the filled package page for the selected version.
-    private packageView(req: express.Request, newestFirst: NpmRelease[], selected: NpmRelease, latest: NpmRelease, counts: PackageVersionDownloads[]): NpmPackageView {
+    // the filled Level 3 package page for the selected version.
+    private packageView(
+        req: express.Request,
+        newestFirst: NpmRelease[],
+        selected: NpmRelease,
+        latest: NpmRelease,
+        counts: PackageVersionDownloads[],
+    ): NpmPackageView {
         const details: NpmPackageDetails = NpmPackageDetails.from(selected.manifest);
         const versionCounts: PackageVersionDownloads | undefined = counts.find((entry) => entry.version === selected.version.text);
         const fileDownloads: number = versionCounts?.files.find((file) => file.fileName === selected.tarballName)?.downloadCount ?? 0;
@@ -443,13 +677,17 @@ export class NpmPageController {
         const registry: string = `${requestOrigin.originOf(req)}${NpmModule.mount.path}/`;
         const registryKey: string = selected.packageName.scope !== null ? `@${selected.packageName.scope}:registry` : "registry";
         const dependencyCount: number = details.dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
-        const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selected.published.source);
-        const githubCommit: string | null = provenance.commitSha;
+        const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selected.effectiveSource());
+        const githubCommit: string | null =
+            provenance.commitSha ?? details.gitHead ?? NpmPackageDetails.commitFromVersion(selected.version.text);
+        const shortCommit: string | null =
+            provenance.shortCommitSha ?? (githubCommit !== null ? githubCommit.slice(0, 7) : null);
         const shortIntegrity: string = selected.integrity.length > 26
             ? `${selected.integrity.slice(0, 22)}…`
             : selected.integrity;
         const result: NpmPackageView = {
             name: selected.packageName.fullName,
+            packageOverviewUrl: NpmPageController.packageOverviewUrl(selected.packageName),
             version: selected.version.text,
             isLatest: selected === latest,
             description: selected.manifest.description ?? null,
@@ -475,67 +713,11 @@ export class NpmPageController {
             repositoryUrl: details.repositoryUrl,
             keywords: details.keywords.length > 0 ? details.keywords.join(", ") : null,
             githubCommit,
-            shortCommit: provenance.shortCommitSha,
+            shortCommit,
             githubRepo: provenance.repoUrl,
             provenance,
             versionCount: newestFirst.length,
         };
         return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // a package's published versions and download sums, read in the request's transaction; none for a name npm would
-    // not accept.
-    private async packagePage(entityManager: EntityManager, name: NpmPackageName | null): Promise<ReleasesAndDownloads> {
-        const result: ReleasesAndDownloads = {
-            releases: name !== null ? await this.npmRepository.releases(entityManager, name) : [],
-            counts: name !== null ? await this.packageCounts(entityManager, name) : [],
-        };
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // show a package's selected version, the latest unless the query names another, with its other versions.
-    private async package(req: express.Request, res: express.Response): Promise<void> {
-        const scope: string = routeParams.routeParam(req, "scope");
-        const written: string = scope !== "" ? `${scope}/${routeParams.routeParam(req, "name")}` : routeParams.routeParam(req, "name");
-        const name: NpmPackageName | null = NpmPackageName.parse(written);
-        const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-            (entityManager: EntityManager) => this.packagePage(entityManager, name),
-        );
-        const releases: NpmRelease[] = read.releases;
-        const newestFirst: NpmRelease[] = releases.slice().reverse();
-        const latestVersion: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
-        const latest: NpmRelease | undefined = releases.find((release) => release.version.text === latestVersion?.text);
-        const wanted: string | undefined = typeof req.query.version === "string" ? req.query.version : latestVersion?.text;
-        const selected: NpmRelease | undefined = releases.find((release) => release.version.text === wanted);
-        if (name === null) {
-            res.status(400).send("Invalid package name.");
-        }
-        else if (selected !== undefined) {
-            const counts: PackageVersionDownloads[] = read.counts;
-            const content: string = this.packageTemplate.render(this.packageView(req, newestFirst, selected, latest!, counts));
-            res.type("html").send(
-                this.pageRenderer.page({
-                    title: name.fullName,
-                    content,
-                    actor: req.auth,
-                    current: {
-                        moduleName: NpmModule.mount.moduleName,
-                        repositoryName: NpmModule.mount.repositoryName,
-                    },
-                    breadcrumbs: [
-                        {
-                            label: "npm",
-                            url: "/npm-ui",
-                        },
-                        {label: name.fullName},
-                    ],
-                }),
-            );
-        }
-        else {
-            res.status(404).send("Package version not found.");
-        }
     }
 }

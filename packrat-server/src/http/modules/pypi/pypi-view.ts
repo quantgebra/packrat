@@ -1,11 +1,14 @@
-// this fills the two kinds of Python pages from the templates in views/pypi: simple file links for pip, and readable
-// package pages for people. Templates escape every value; a package README is escaped before Markdown parsing, so it
-// cannot inject HTML or JavaScript.
+// this fills the Python pages from the templates in views/pypi: simple file links for pip, and readable package pages
+// for people (searchable index, paginated Level 2 project versions overview, and Level 3 single release detail).
+// Templates escape every value; a package README is escaped before Markdown parsing, so it cannot inject HTML or JS.
 
 import {marked} from "marked";
+import type {PublishedVersion} from "@/core/catalog/catalog-reader";
 import {HtmlPage} from "@/http/pages/html-page";
 import type {HtmlPageBreadcrumb, HtmlPageLocation} from "@/http/pages/html-page";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
+import * as paginationViewModule from "@/http/pages/pagination-view";
+import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 import type {RepositoryIndexView} from "@/http/pages/repository-index-page";
@@ -51,10 +54,11 @@ type PypiSortOptionView = {
 };
 
 // =====================================================================================================================
-// one package row on the list: its featured release and its total downloads.
+// one package row on the list: links to Level 2 project overview and Level 3 featured version detail.
 type PypiPackageRowView = {
     name: string;
     url: string;
+    latestVersionUrl: string;
     summary: string | null;
     downloadCount: string;
     updated: string;
@@ -77,13 +81,15 @@ type PypiIndexView = {
 };
 
 // =====================================================================================================================
-// one row on the Versions tab, newest first, with its stability status and deep link.
+// one row on the Level 2 Versions table and in the Level 3 version selector, newest first.
 type PypiVersionRowView = {
     version: string;
     url: string;
+    provenance: ProvenanceView;
     downloadCount: string;
     barWidth: number;
     published: string;
+    uploadedBy: string;
     isWithdrawn: boolean;
     isPrerelease: boolean;
     isCurrent: boolean;
@@ -120,9 +126,34 @@ type PypiFileView = {
 };
 
 // =====================================================================================================================
-// what views/pypi/project.html is filled from: the selected release, every release, and the files of the selected one.
+// what views/pypi/project-versions.html (Level 2) is filled from: all releases of one project, paginated.
+type PypiProjectOverviewView = {
+    name: string;
+    summary: string | null;
+    aboutHtml: string;
+    latestVersion: string;
+    latestVersionUrl: string;
+    areAllWithdrawn: boolean;
+    totalDownloads: string;
+    requiresPython: string;
+    versionCount: number;
+    versionWord: string;
+    versions: PypiVersionRowView[];
+    pagination: PaginationView | null;
+    withdrawals: PypiWithdrawalView[];
+    withdrawForms: PypiWithdrawFormView[];
+    hasWithdrawForms: boolean;
+    install: string;
+    projectUrl: string | null;
+    license: string | null;
+    provenance: ProvenanceView;
+};
+
+// =====================================================================================================================
+// what views/pypi/project.html (Level 3) is filled from: one selected release, its files, dependencies, and README.
 type PypiProjectView = {
     name: string;
+    projectOverviewUrl: string;
     version: string;
     isLatest: boolean;
     isPrerelease: boolean;
@@ -140,7 +171,6 @@ type PypiProjectView = {
     isFilesDefault: boolean;
     versions: PypiVersionRowView[];
     versionCount: number;
-    withdrawals: PypiWithdrawalView[];
     withdrawForms: PypiWithdrawFormView[];
     hasWithdrawForms: boolean;
     dependencies: readonly string[];
@@ -179,6 +209,20 @@ export class PypiView {
     // keep download URLs identical in the browser and the pip index.
     static fileUrl(distribution: PypiDistribution): string {
         const result: string = `${PypiModule.mount.path}/files/${distribution.metadata.project.normalizedName}/${encodeURIComponent(distribution.metadata.version.key)}/${encodeURIComponent(distribution.fileName)}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // browser URL for Level 2 project overview (all versions).
+    static projectOverviewUrl(project: PypiProject): string {
+        const result: string = `/pypi-ui/project/${project.normalizedName}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // browser URL for Level 3 single version detail.
+    static versionDetailUrl(project: PypiProject, versionValue: string): string {
+        const result: string = `/pypi-ui/project/${project.normalizedName}/version/${encodeURIComponent(versionValue)}`;
         return result;
     }
 
@@ -247,32 +291,40 @@ export class PypiView {
 
     // -----------------------------------------------------------------------------------------------------------------
     // look up one release's download sum; counters are keyed by the spelling the download URL carried.
-    private static releaseDownloads(countsByVersion: Map<string, PackageVersionDownloads>, release: PypiRelease): PackageVersionDownloads | undefined {
-        const result: PackageVersionDownloads | undefined = countsByVersion.get(release.version.key) ?? countsByVersion.get(release.version.value);
+    private static releaseDownloads(
+        countsByVersion: Map<string, PackageVersionDownloads>,
+        release: PypiRelease,
+    ): PackageVersionDownloads | undefined {
+        const result: PackageVersionDownloads | undefined =
+            countsByVersion.get(release.version.key) ?? countsByVersion.get(release.version.value);
         return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // every release newest first, with its downloads as a number and as a bar against the busiest release.
+    // every release newest first, with its provenance, downloads as a number, and bar against the busiest release.
     private static versionRows(
         project: PypiProject,
         releases: readonly PypiRelease[],
-        selected: PypiRelease,
+        selected: PypiRelease | null,
         featured: PypiRelease,
         countsByVersion: Map<string, PackageVersionDownloads>,
         maxDownloads: number,
+        publishedVersions: Map<string, PublishedVersion>,
     ): PypiVersionRowView[] {
         const result: PypiVersionRowView[] = releases.map((release) => {
             const downloadCount: number = PypiView.releaseDownloads(countsByVersion, release)?.downloadCount ?? 0;
+            const published: PublishedVersion | undefined = publishedVersions.get(release.version.key);
             const row: PypiVersionRowView = {
                 version: release.version.value,
-                url: `/pypi-ui/project/${project.normalizedName}?version=${encodeURIComponent(release.version.value)}`,
+                url: PypiView.versionDetailUrl(project, release.version.value),
+                provenance: provenanceViewModule.formatProvenance(published?.source),
                 downloadCount: downloadCount.toLocaleString("en-US"),
                 barWidth: maxDownloads > 0 ? Math.max(3, Math.round(downloadCount / maxDownloads * 100)) : 0,
                 published: release.files[0].uploadedAt.slice(0, 10),
+                uploadedBy: release.files[0].uploadedBy,
                 isWithdrawn: release.withdrawal !== null,
                 isPrerelease: release.version.isPrerelease,
-                isCurrent: release === selected,
+                isCurrent: selected !== null && release === selected,
                 isLatest: release === featured && release.withdrawal === null,
             };
             return row;
@@ -306,7 +358,9 @@ export class PypiView {
     private readonly simpleTemplate: PageTemplate<PypiSimpleView>;
     // the package list template.
     private readonly indexTemplate: PageTemplate<PypiIndexView>;
-    // the package page template.
+    // the Level 2 project overview (all versions) template.
+    private readonly projectOverviewTemplate: PageTemplate<PypiProjectOverviewView>;
+    // the Level 3 single release page template.
     private readonly projectTemplate: PageTemplate<PypiProjectView>;
     // the publish and install guide template.
     private readonly helpTemplate: PageTemplate<PypiHelpView>;
@@ -318,6 +372,7 @@ export class PypiView {
         this.pageRenderer = pageRenderer;
         this.simpleTemplate = pageRenderer.template<PypiSimpleView>("pypi/simple.html");
         this.indexTemplate = pageRenderer.template<PypiIndexView>("pypi/index.html");
+        this.projectOverviewTemplate = pageRenderer.template<PypiProjectOverviewView>("pypi/project-versions.html");
         this.projectTemplate = pageRenderer.template<PypiProjectView>("pypi/project.html");
         this.helpTemplate = pageRenderer.template<PypiHelpView>("pypi/help.html");
         this.repositoriesTemplate = pageRenderer.template<RepositoryIndexView>("repositories.html");
@@ -352,7 +407,6 @@ export class PypiView {
             yankedReason: release.withdrawal?.reason ?? "",
             hasSeparator: false,
         })));
-        // links after the first start on a new line, as one link per line is what pip's own index serves
         links.forEach((link, index) => {
             link.hasSeparator = index > 0;
         });
@@ -401,7 +455,8 @@ export class PypiView {
             const distribution: PypiDistribution = release.files[0];
             const row: PypiPackageRowView = {
                 name: distribution.metadata.project.name,
-                url: `/pypi-ui/project/${entry.listing.project.normalizedName}`,
+                url: PypiView.projectOverviewUrl(entry.listing.project),
+                latestVersionUrl: PypiView.versionDetailUrl(entry.listing.project, release.version.value),
                 summary: distribution.metadata.summary || null,
                 downloadCount: entry.totalDownloads.toLocaleString("en-US"),
                 updated: distribution.uploadedAt.slice(0, 10),
@@ -446,26 +501,43 @@ export class PypiView {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // show installation first, then files, dependencies, versions, and README in the Smart Workbench layout.
-    browserProject(
+    // render Level 2 (/pypi-ui/project/:project): paginated table of all releases of a Python project.
+    browserProjectOverview(
         project: PypiProject,
         releases: readonly PypiRelease[],
-        selected: PypiRelease,
         actor: Actor,
         baseUrl: string,
         canWithdraw: boolean,
         counts: PackageVersionDownloads[],
         csrfToken: string,
-        source?: TransactionSource,
+        publishedVersions: Map<string, PublishedVersion>,
+        rawPage: unknown,
     ): string {
         const featured: PypiRelease = PypiView.featured(releases);
-        const metadata: PypiDistribution["metadata"] = selected.files[0].metadata;
+        const metadata: PypiDistribution["metadata"] = featured.files[0].metadata;
         const url: URL = new URL(`${PypiModule.mount.path}/simple/`, baseUrl);
         url.username = "__token__";
         const countsByVersion: Map<string, PackageVersionDownloads> = new Map(counts.map((entry) => [entry.version, entry]));
-        const selectedCounts: PackageVersionDownloads | undefined = PypiView.releaseDownloads(countsByVersion, selected);
-        const countsByFile: Map<string, number> = new Map((selectedCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]));
         const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
+        const totalDownloads: number = counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
+        const overviewUrl: string = PypiView.projectOverviewUrl(project);
+        const allRows: PypiVersionRowView[] = PypiView.versionRows(
+            project,
+            releases,
+            null,
+            featured,
+            countsByVersion,
+            maxDownloads,
+            publishedVersions,
+        );
+        const paginated: PaginatedSlice<PypiVersionRowView> = paginationViewModule.paginateItems(
+            allRows,
+            rawPage,
+            paginationViewModule.DEFAULT_VERSIONS_PAGE_SIZE,
+            "version",
+            "versions",
+            (page: number): string => (page > 1 ? `${overviewUrl}?page=${page}` : overviewUrl),
+        );
         const withdrawForms: PypiWithdrawFormView[] = releases
             .filter((release) => canWithdraw && !release.withdrawal)
             .map((release) => ({
@@ -473,35 +545,28 @@ export class PypiView {
                 action: `/pypi-ui/project/${project.normalizedName}/${encodeURIComponent(release.version.key)}/withdraw`,
                 csrfToken,
             }));
+        const featuredPublished: PublishedVersion | undefined = publishedVersions.get(featured.version.key);
         const hasReadme: boolean = Boolean(metadata.description && metadata.description.trim().length > 0);
         let aboutHtml: string;
         if (hasReadme) {
-            // escaping before markdown parsing kills injected HTML while keeping the README's markdown intact.
             aboutHtml = marked.parse(HtmlPage.escape(metadata.description!), {async: false});
         }
         else {
             aboutHtml = '<p class="package-muted">No README supplied.</p>';
         }
-        const areAllWithdrawn: boolean = releases.every((release) => release.withdrawal !== null);
-        const content: string = this.projectTemplate.render({
+        const content: string = this.projectOverviewTemplate.render({
             name: metadata.project.name,
-            version: selected.version.value,
-            isLatest: selected === featured && selected.withdrawal === null,
-            isPrerelease: selected.version.isPrerelease,
-            isWithdrawn: selected.withdrawal !== null,
-            areAllWithdrawn,
-            selectedWithdrawalReason: selected.withdrawal?.reason ?? null,
             summary: metadata.summary || null,
-            totalDownloads: counts.reduce((sum, entry) => sum + entry.downloadCount, 0).toLocaleString("en-US"),
-            versionDownloads: (selectedCounts?.downloadCount ?? 0).toLocaleString("en-US"),
-            published: selected.files[0].uploadedAt.slice(0, 10),
-            uploadedBy: selected.files[0].uploadedBy,
-            requiresPython: metadata.requiresPython || "Not specified",
             aboutHtml,
-            isAboutDefault: hasReadme,
-            isFilesDefault: !hasReadme,
-            versions: PypiView.versionRows(project, releases, selected, featured, countsByVersion, maxDownloads),
+            latestVersion: featured.version.value,
+            latestVersionUrl: PypiView.versionDetailUrl(project, featured.version.value),
+            areAllWithdrawn: releases.every((release) => release.withdrawal !== null),
+            totalDownloads: totalDownloads.toLocaleString("en-US"),
+            requiresPython: metadata.requiresPython || "Not specified",
             versionCount: releases.length,
+            versionWord: releases.length === 1 ? "version" : "versions",
+            versions: paginated.items,
+            pagination: paginated.pagination,
             withdrawals: releases
                 .filter((release) => release.withdrawal !== null)
                 .map((release) => ({
@@ -510,16 +575,10 @@ export class PypiView {
                 })),
             withdrawForms,
             hasWithdrawForms: withdrawForms.length > 0,
-            dependencies: metadata.dependencies,
-            dependencyCount: metadata.dependencies.length,
-            hasDependencies: metadata.dependencies.length > 0,
-            files: PypiView.fileViews(selected.files, countsByFile),
-            fileCount: selected.files.length,
-            // the displayed command contains a fixed username, never the user's API key.
-            install: `python -m pip install --index-url ${url.href} '${project.normalizedName}==${selected.version.value}'`,
+            install: `python -m pip install --index-url ${url.href} '${project.normalizedName}==${featured.version.value}'`,
             projectUrl: metadata.projectUrl(),
             license: metadata.license || null,
-            provenance: provenanceViewModule.formatProvenance(source),
+            provenance: provenanceViewModule.formatProvenance(featuredPublished?.source),
         });
         const result: string = this.page(metadata.project.name, content, actor, [
             {
@@ -532,6 +591,99 @@ export class PypiView {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // render Level 3 (/pypi-ui/project/:project/version/:version): single Python release detail page.
+    browserProject(
+        project: PypiProject,
+        releases: readonly PypiRelease[],
+        selected: PypiRelease,
+        actor: Actor,
+        baseUrl: string,
+        canWithdraw: boolean,
+        counts: PackageVersionDownloads[],
+        csrfToken: string,
+        publishedVersions: Map<string, PublishedVersion>,
+        source?: TransactionSource,
+    ): string {
+        const featured: PypiRelease = PypiView.featured(releases);
+        const metadata: PypiDistribution["metadata"] = selected.files[0].metadata;
+        const url: URL = new URL(`${PypiModule.mount.path}/simple/`, baseUrl);
+        url.username = "__token__";
+        const countsByVersion: Map<string, PackageVersionDownloads> = new Map(counts.map((entry) => [entry.version, entry]));
+        const selectedCounts: PackageVersionDownloads | undefined = PypiView.releaseDownloads(countsByVersion, selected);
+        const countsByFile: Map<string, number> = new Map((selectedCounts?.files ?? []).map((file) => [file.fileName, file.downloadCount]));
+        const maxDownloads: number = Math.max(0, ...counts.map((entry) => entry.downloadCount));
+        const withdrawForms: PypiWithdrawFormView[] = [];
+        if (canWithdraw && selected.withdrawal === null) {
+            withdrawForms.push({
+                version: selected.version.value,
+                action: `/pypi-ui/project/${project.normalizedName}/${encodeURIComponent(selected.version.key)}/withdraw`,
+                csrfToken,
+            });
+        }
+        const hasReadme: boolean = Boolean(metadata.description && metadata.description.trim().length > 0);
+        let aboutHtml: string;
+        if (hasReadme) {
+            aboutHtml = marked.parse(HtmlPage.escape(metadata.description!), {async: false});
+        }
+        else {
+            aboutHtml = '<p class="package-muted">No README supplied.</p>';
+        }
+        const overviewUrl: string = PypiView.projectOverviewUrl(project);
+        const content: string = this.projectTemplate.render({
+            name: metadata.project.name,
+            projectOverviewUrl: overviewUrl,
+            version: selected.version.value,
+            isLatest: selected === featured && selected.withdrawal === null,
+            isPrerelease: selected.version.isPrerelease,
+            isWithdrawn: selected.withdrawal !== null,
+            areAllWithdrawn: releases.every((release) => release.withdrawal !== null),
+            selectedWithdrawalReason: selected.withdrawal?.reason ?? null,
+            summary: metadata.summary || null,
+            totalDownloads: counts.reduce((sum, entry) => sum + entry.downloadCount, 0).toLocaleString("en-US"),
+            versionDownloads: (selectedCounts?.downloadCount ?? 0).toLocaleString("en-US"),
+            published: selected.files[0].uploadedAt.slice(0, 10),
+            uploadedBy: selected.files[0].uploadedBy,
+            requiresPython: metadata.requiresPython || "Not specified",
+            aboutHtml,
+            isAboutDefault: hasReadme,
+            isFilesDefault: !hasReadme,
+            versions: PypiView.versionRows(
+                project,
+                releases,
+                selected,
+                featured,
+                countsByVersion,
+                maxDownloads,
+                publishedVersions,
+            ),
+            versionCount: releases.length,
+            withdrawForms,
+            hasWithdrawForms: withdrawForms.length > 0,
+            dependencies: metadata.dependencies,
+            dependencyCount: metadata.dependencies.length,
+            hasDependencies: metadata.dependencies.length > 0,
+            files: PypiView.fileViews(selected.files, countsByFile),
+            fileCount: selected.files.length,
+            install: `python -m pip install --index-url ${url.href} '${project.normalizedName}==${selected.version.value}'`,
+            projectUrl: metadata.projectUrl(),
+            license: metadata.license || null,
+            provenance: provenanceViewModule.formatProvenance(source),
+        });
+        const result: string = this.page(`${metadata.project.name} ${selected.version.value}`, content, actor, [
+            {
+                label: "PyPI",
+                url: "/pypi-ui",
+            },
+            {
+                label: metadata.project.name,
+                url: overviewUrl,
+            },
+            {label: selected.version.value},
+        ]);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // keep setup instructions next to the feature, using the actual application address for copied commands.
     help(actor: Actor, baseUrl: string): string {
         const uploadCommand: string = `python -m build
@@ -539,7 +691,7 @@ curl --fail-with-body --user token -X POST ${baseUrl}/transactions
 # replace TRANSACTION_ID with the id returned above
 python -m twine upload --repository-url ${baseUrl}/transactions/TRANSACTION_ID${PypiModule.mount.path}/ --username __token__ dist/*
 curl --fail-with-body --user token -X POST ${baseUrl}/transactions/TRANSACTION_ID/commit`;
-        const content: string = this.helpTemplate.render({uploadCommand: uploadCommand});
+        const content: string = this.helpTemplate.render({uploadCommand});
         const result: string = this.page("Python package guide", content, actor, [
             {
                 label: "PyPI",

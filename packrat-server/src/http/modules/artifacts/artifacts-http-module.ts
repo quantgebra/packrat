@@ -83,6 +83,7 @@ export class ArtifactsHttpModule implements HttpModule {
                     version: latest.version,
                     summary: null,
                     url: `/artifacts-ui/package/${encodeURIComponent(packageName)}`,
+                    versionUrl: `/artifacts-ui/package/${encodeURIComponent(packageName)}/version/${encodeURIComponent(latest.version)}`,
                     publishedAt: latest.publishedAt,
                     publishedBy: latest.publishedBy || null,
                     commitSha: latest.source.githubCommit ?? null,

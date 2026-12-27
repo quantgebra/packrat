@@ -1,6 +1,7 @@
 // this describes what the Maven page templates in views/maven are filled from. Templates only interpolate escaped
 // values and iterate prepared lists; every decision about what appears is made by MavenPageController.
 
+import type {PaginationView} from "@/http/pages/pagination-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 
 // =====================================================================================================================
@@ -20,9 +21,10 @@ export type MavenSortOptionView = {
 };
 
 // =====================================================================================================================
-// one package row on the index page: the artifact's newest version with its total downloads and copyable dependency.
+// one package row on the index page: links to the Level 2 package overview and the Level 3 latest release.
 export type MavenIndexPackageView = {
     url: string;
+    latestVersionUrl: string;
     coordinate: string;
     description: string | null;
     downloadCount: string;
@@ -76,10 +78,13 @@ export type MavenBuildView = {
 };
 
 // =====================================================================================================================
-// one row on the Versions tab and in the header version selector of the package detail page.
+// one row on the Level 2 Versions table and in the Level 3 header version selector.
 export type MavenVersionRowView = {
     version: string;
     url: string;
+    packaging: string;
+    build: MavenBuildView | null;
+    provenance: ProvenanceView;
     downloadCount: string;
     barWidth: number;
     published: string;
@@ -89,7 +94,7 @@ export type MavenVersionRowView = {
 };
 
 // =====================================================================================================================
-// one row on the Dependencies tab of the package detail page.
+// one row on the Dependencies tab of the release detail page.
 export type MavenDependencyView = {
     id: string;
     version: string;
@@ -97,7 +102,7 @@ export type MavenDependencyView = {
 };
 
 // =====================================================================================================================
-// the administrator's two deletion forms on a package page.
+// administrator deletion form state for a single release or an entire Maven package.
 export type MavenDeletionView = {
     releaseUrl: string;
     packageUrl: string;
@@ -107,8 +112,46 @@ export type MavenDeletionView = {
 };
 
 // =====================================================================================================================
+// administrator whole-package deletion form shown on Level 2 (views/maven/package-versions.html).
+export type MavenPackageDeletionView = {
+    packageUrl: string;
+    packageCoordinate: string;
+    csrfToken: string;
+};
+
+// =====================================================================================================================
+// Level 2 view model (views/maven/package-versions.html): all versions of one groupId:artifactId, paginated.
+export type MavenPackageOverviewView = {
+    repositoryName: string;
+    groupId: string;
+    artifactId: string;
+    coordinate: string;
+    title: string;
+    summary: string | null;
+    latestVersion: string;
+    latestVersionUrl: string;
+    packaging: string;
+    licenseText: string | null;
+    projectUrl: string | null;
+    scmUrl: string | null;
+    provenance: ProvenanceView;
+    dependency: string;
+    gradleDependency: string;
+    totalDownloads: string;
+    versionCount: number;
+    versionWord: string;
+    versions: MavenVersionRowView[];
+    pagination: PaginationView | null;
+    notice: string | null;
+    error: string | null;
+    deletion: MavenPackageDeletionView | null;
+};
+
+// =====================================================================================================================
+// Level 3 view model (views/maven/package.html): one specific release version of a Maven package.
 export type MavenPackageView = {
     repositoryName: string;
+    packageOverviewUrl: string;
     groupId: string;
     artifactId: string;
     coordinate: string;
