@@ -98,7 +98,7 @@ describe("npm pages", () => {
         expect(overview).toContain("versions-table");
         expect(overview).toContain('href="/npm-ui/package/demo/version/1.1.0"');
         expect(overview).toContain('href="/npm-ui/package/demo/version/1.0.0"');
-        expect(overview).toContain("Showing <strong>1&ndash;2</strong> of <strong>2</strong> versions");
+        expect(overview).not.toContain("table-pagination");
         expect(overview).not.toContain("javascript:");
 
         const page: string = (await browser.get("/npm-ui/package/demo/version/1.1.0").expect(200)).text;

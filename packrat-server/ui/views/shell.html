@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{title}} - PackRat</title>
     <script>try{var t=localStorage.getItem("packrat-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;}}catch(e){}</script>
-    <link rel="stylesheet" href="/style.css">
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css?v={{assetVersion}}">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v={{assetVersion}}">
 </head>
 <body class="package-page">
 <div class="app-shell">
@@ -155,6 +155,6 @@
     </div>
 </div>
 {{#pageScript}}<script type="importmap">{"imports":{"@/public/":"/","zod":"/vendor/zod/index.js"}}</script><script type="module" src="{{pageScript}}"></script>{{/pageScript}}
-<script type="module" src="/package-pages.js"></script>
+<script type="module" src="/package-pages.js?v={{assetVersion}}"></script>
 </body>
 </html>

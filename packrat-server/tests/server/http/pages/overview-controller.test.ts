@@ -81,6 +81,8 @@ describe("overview and global search page", () => {
             },
         );
         const overview: request.Response = await browser.get("/").expect(200);
+        expect(overview.text).toMatch(/href="\/style\.css\?v=[^"]+"/);
+        expect(overview.text).toMatch(/src="\/package-pages\.js\?v=[^"]+"/);
         expect(overview.text).toContain('href="/" aria-current="page"');
         expect(overview.text).toContain("Active Repositories &amp; Endpoints");
         expect(overview.text).toContain("Recently Published");

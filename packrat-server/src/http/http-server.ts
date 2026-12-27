@@ -136,7 +136,7 @@ export class HttpServer {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the static file middleware for the browser assets; caching is off in development so edits show at once.
+    // the static file middleware for browser assets; revalidates via ETag in production so new deploys never serve stale CSS/JS.
     private staticFiles(): express.RequestHandler {
         const isStaticCacheEnabled: boolean = this.packRatServer.serverConfig.core.isStaticCacheEnabled;
         const result: express.RequestHandler = express.static(
@@ -144,9 +144,12 @@ export class HttpServer {
             {
                 etag: isStaticCacheEnabled,
                 lastModified: isStaticCacheEnabled,
-                maxAge: isStaticCacheEnabled ? "1h" : 0,
+                maxAge: 0,
                 setHeaders: (response) => {
-                    if (!isStaticCacheEnabled) {
+                    if (isStaticCacheEnabled) {
+                        response.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+                    }
+                    else {
                         response.setHeader("Cache-Control", "no-store");
                     }
                 },

@@ -70,20 +70,24 @@ export function paginateItems<T>(
             nextUrl = buildPageUrl(currentPage + 1);
         }
         const itemWord: string = totalCount === 1 ? singularWord : pluralWord;
-        result = {
-            items: pageItems,
-            pagination: {
+        let pagination: PaginationView | null = null;
+        if (totalPages > 1) {
+            pagination = {
                 rangeStart: (startIndex + 1).toLocaleString("en-US"),
                 rangeEnd: endIndex.toLocaleString("en-US"),
                 totalItems: totalCount.toLocaleString("en-US"),
                 itemWord,
                 currentPage,
                 totalPages,
-                hasMultiplePages: totalPages > 1,
+                hasMultiplePages: true,
                 previousUrl,
                 nextUrl,
                 pages: buildPageLinks(currentPage, totalPages, buildPageUrl),
-            },
+            };
+        }
+        result = {
+            items: pageItems,
+            pagination,
         };
     }
 

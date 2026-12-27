@@ -4,6 +4,7 @@
 // every value interpolated with {{name}} is escaped with HtmlPage.escape; {{{name}}} is reserved for markup that the
 // server built itself, such as rendered page content or trusted documentation.
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import Mustache from "mustache";
@@ -51,6 +52,7 @@ type ShellBreadcrumbView = {
 // what views/shell.html is filled from.
 type ShellView = {
     title: string;
+    assetVersion: string;
     versionDisplay: string;
     versionTooltip: string;
     loginName: string | null;
@@ -113,6 +115,26 @@ export class PageRenderer {
     // CLASS
     // =================================================================================================================
     // -----------------------------------------------------------------------------------------------------------------
+    // build a deterministic cache-busting query token from serverVersion and the current public CSS/JS asset bytes.
+    private static computeAssetVersion(viewsRoot: string, serverVersion: ServerVersion): string {
+        const publicRoot: string = path.resolve(viewsRoot, "..", "public");
+        const hash: crypto.Hash = crypto.createHash("sha256");
+        hash.update(serverVersion.displayVersion());
+        for (const assetName of ["style.css", "package-pages.js"]) {
+            try {
+                hash.update(fs.readFileSync(path.join(publicRoot, assetName)));
+            }
+            catch {
+                // tests pointing viewsRoot at a synthetic temp directory fall back to serverVersion alone.
+            }
+        }
+        const shortHash: string = hash.digest("hex").slice(0, 10);
+        const cleanVersion: string = serverVersion.displayVersion().replace(/[^A-Za-z0-9._-]+/g, "-");
+        const result: string = `${cleanVersion}-${shortHash}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // derive one or two initials from a login name for the sidebar user avatar.
     private static initials(loginName: string | null): string {
         let result: string = "U";
@@ -169,6 +191,8 @@ export class PageRenderer {
     private readonly navigation: () => ModuleNavigation[];
     // server build version metadata shown in the brand subtitle.
     readonly serverVersion: ServerVersion;
+    // cache-busting token appended to shell static asset URLs (/style.css?v=..., /package-pages.js?v=...).
+    private readonly assetVersion: string;
     // the shared shell every page is placed in.
     private readonly shell: PageTemplate<ShellView>;
 
@@ -177,6 +201,7 @@ export class PageRenderer {
         this.viewsRoot = viewsRoot;
         this.navigation = navigation;
         this.serverVersion = serverVersion;
+        this.assetVersion = PageRenderer.computeAssetVersion(viewsRoot, serverVersion);
         this.shell = this.template<ShellView>("shell.html");
     }
 
@@ -194,8 +219,14 @@ export class PageRenderer {
         const loginName: string | null = page.actor ? page.actor.loginName || "service" : null;
         const breadcrumbs: ShellBreadcrumbView[] = PageRenderer.breadcrumbViews(page.breadcrumbs ?? []);
         const modules: ShellModuleView[] = this.navigation().map((group) => PageRenderer.moduleView(group, current));
+        let versionedPageScript: string | null = null;
+        if (page.pageScript !== undefined) {
+            const separator: string = page.pageScript.includes("?") ? "&" : "?";
+            versionedPageScript = `${page.pageScript}${separator}v=${encodeURIComponent(this.assetVersion)}`;
+        }
         const view: ShellView = {
             title: page.title,
+            assetVersion: encodeURIComponent(this.assetVersion),
             versionDisplay: this.serverVersion.displayVersion(),
             versionTooltip: this.serverVersion.tooltipText(),
             loginName,
@@ -213,7 +244,7 @@ export class PageRenderer {
             breadcrumbs,
             hasBreadcrumbs: breadcrumbs.length > 0,
             content: page.content,
-            pageScript: page.pageScript ?? null,
+            pageScript: versionedPageScript,
         };
         const result: string = this.shell.render(view);
         return result;
