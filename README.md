@@ -1,7 +1,71 @@
-<h1 align="center">PackRat</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/packrat-wordmark-dark.svg">
+    <img src="./docs/images/packrat-wordmark-light.svg" alt="PackRat" width="360">
+  </picture>
+</p>
+
+<h3 align="center">Self-hosted multi-format artifact repository with atomic publish transactions, verifiable CI provenance, and built-in MCP &amp; agent skills</h3>
 
 <p align="center">
-  <strong>A lightweight, self-hosted multi-format artifact repository with atomic publish transactions, clickable CI build provenance, and built-in MCP &amp; agent skills.</strong>
+  6 Native Package Protocols · Atomic Multi-File Transactions · Clickable CI Build Provenance · Path-Scoped OIDC &amp; RBAC · Built-in MCP &amp; Agent Skills
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@quantgebra/packrat-server">
+    <img src="https://img.shields.io/npm/v/@quantgebra/packrat-server/dev?label=npm&logo=npm&logoColor=white" alt="npm version">
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
+  </a>
+  <img src="https://img.shields.io/badge/TypeScript-5.4-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.4">
+  <img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white" alt="Node.js 22.13+">
+  <img src="https://img.shields.io/badge/HTTP-Express%205-000000?logo=express&logoColor=white" alt="Express 5">
+  <img src="https://img.shields.io/badge/database-SQLite%20%7C%20PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="SQLite or PostgreSQL">
+  <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Skills-7C3AED" alt="MCP and Agent Skills">
+  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Self-hosted Docker">
+</p>
+
+<p align="center">
+  <a href="#about-packrat"><strong>About PackRat</strong></a>
+  ·
+  <a href="#who-packrat-is-for"><strong>Who PackRat is for</strong></a>
+  ·
+  <a href="#why-packrat"><strong>Why PackRat</strong></a>
+  ·
+  <a href="#concepts"><strong>Concepts</strong></a>
+  ·
+  <a href="#features"><strong>Features</strong></a>
+  ·
+  <a href="#view-more-screenshots"><strong>View more screenshots</strong></a>
+  ·
+  <a href="#ai-and-mcp-integration"><strong>AI and MCP integration</strong></a>
+  ·
+  <a href="#quick-start"><strong>Quick Start</strong></a>
+  ·
+  <a href="#configuration"><strong>Configuration</strong></a>
+  ·
+  <a href="#repository-structure"><strong>Repository Structure</strong></a>
+  ·
+  <a href="#technology-stack"><strong>Technology Stack</strong></a>
+  ·
+  <a href="#local-development"><strong>Local Development</strong></a>
+  ·
+  <a href="#building-docker-images"><strong>Building Docker Images</strong></a>
+  ·
+  <a href="#versioning"><strong>Versioning</strong></a>
+  ·
+  <a href="#project-status"><strong>Project Status</strong></a>
+  ·
+  <a href="#roadmap"><strong>Roadmap</strong></a>
+  ·
+  <a href="#contributing"><strong>Contributing</strong></a>
+  ·
+  <a href="#licensing"><strong>Licensing</strong></a>
+  ·
+  <a href="#security"><strong>Security</strong></a>
+  ·
+  <a href="#links"><strong>Links</strong></a>
 </p>
 
 <p align="center">
@@ -9,37 +73,14 @@
 </p>
 
 <p align="center">
-  PackRat speaks the native wire protocols of Maven, npm, NuGet v3, PyPI (PEP 503), and OCI containers &amp; artifacts (<code>/v2/</code>), alongside a versioned Generic Artifacts store&mdash;all inside one Node.js server and one persistent <code>/data</code> volume backed by SQLite or PostgreSQL. Multi-file releases stage inside atomic transactions, verify checksums before becoming visible, and carry clickable links back to their source repository, Git commit, and CI workflow run without requiring JVM clusters, external search nodes, or object-store infrastructure.
-</p>
-
-<p align="center">
-  <a href="#quick-start"><strong>Quick Start</strong></a> &middot;
-  <a href="#why-packrat"><strong>Why PackRat</strong></a> &middot;
-  <a href="#features"><strong>Features</strong></a> &middot;
-  <a href="#ai-and-mcp-integration"><strong>AI &amp; MCP</strong></a> &middot;
-  <a href="#repository-structure"><strong>Architecture</strong></a> &middot;
-  <a href="#building-docker-images"><strong>Docker</strong></a> &middot;
-  <a href="./docs/screenshots.md"><strong>View more screenshots</strong></a>
-</p>
-
-<p align="center">
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
-  </a>
-  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.x">
-  <img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white" alt="Node.js 22.13+">
-  <img src="https://img.shields.io/badge/HTTP-Express%205-000000?logo=express&logoColor=white" alt="Express 5">
-  <img src="https://img.shields.io/badge/database-SQLite%20%7C%20PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="SQLite or PostgreSQL">
-  <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Skills-7C3AED" alt="MCP and Agent Skills">
-  <img src="https://img.shields.io/badge/status-active-brightgreen" alt="Active status">
-  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Self-hosted Docker">
+  PackRat speaks the native wire protocols of Maven, npm, NuGet v3, PyPI (PEP 503), and OCI containers &amp; artifacts (<code>/v2/</code>), alongside a versioned Generic Artifacts store—all inside one Node.js server and one persistent <code>/data</code> volume backed by SQLite or PostgreSQL. Multi-file releases stage inside atomic transactions, verify cryptographic digests before becoming visible, and link every published version back to its source repository, Git commit, and CI workflow run without requiring JVM clusters, external search nodes, or S3/MinIO object-store gateways.
 </p>
 
 ---
 
 ## About PackRat
 
-Most teams publishing private packages across languages end up choosing between two painful extremes: stitching together four or five single-language daemons behind custom reverse-proxy rules, or operating a heavy multi-service platform that demands multi-gigabyte JVM heaps, Elasticsearch/OpenSearch indexing clusters, Redis coordination, S3/MinIO object-store clusters, and dedicated format-routing gateways. PackRat replaces that sprawl with a single Express 5 process that stores immutable artifact bytes on local disk and keeps catalog metadata, transactions, accounts, RBAC rules, download counters, and audit logs in SQLite (by default) or PostgreSQL.
+Most teams publishing private packages across languages end up choosing between two painful extremes: stitching together four or five single-language daemons behind custom reverse-proxy rules, or operating a multi-service platform that demands multi-gigabyte JVM heaps, Elasticsearch/OpenSearch indexing clusters, Redis coordination, S3/MinIO object-store clusters, and dedicated format-routing gateways. PackRat replaces those moving parts with a single Express 5 process that stores immutable artifact bytes on local disk and keeps catalog metadata, transactions, accounts, RBAC rules, download counters, and audit logs in SQLite (by default) or PostgreSQL.
 
 PackRat keeps a strict boundary between the server and clients:
 
@@ -61,14 +102,14 @@ PackRat keeps a strict boundary between the server and clients:
 
 - **Native protocols, zero bespoke wrappers for consumers**: Developers install packages and pull images with unmodified `mvn`, Gradle, `npm`, `pnpm`, `dotnet`, `pip`, `uv`, `docker`, and `helm`.
 - **Atomic multi-file transactions**: Multi-file releases (Maven POM + JAR + sources + checksums, Python wheels + sdists, Generic Artifact bundles) stage inside an isolated transaction and publish together in one commit only after every file and digest validates.
-- **First-class CI provenance across every format**: Even ecosystems whose native push protocols omit CI run links (`docker push`, `npm publish`, `dotnet nuget push`, `twine`) get clickable source repo, commit SHA, and CI workflow run links via `packrat provenance set --github-env`.
+- **First-class CI provenance across every format**: Even ecosystems whose native push protocols omit CI run links (`docker push`, `npm publish`, `dotnet nuget push`, `twine`) get clickable source repo, commit SHA, and CI workflow run links via `packrat provenance set --github-env` (with automatic fallback to `package.json` `gitHead`/`repository` and OCI image annotations/labels).
 - **Single container, single `/data` volume**: Runs unprivileged (`10002:10002` by default, or any host `UID:GID` via `libnss_wrapper`) with read-only root filesystem compatibility and zero mandatory external services.
 
 | Approach | Correctness & operational gaps | Performance vs. PackRat |
 | :--- | :--- | :--- |
 | **DIY S3 buckets & static index scripts** | Concurrent CI jobs overwrite index manifests (`maven-metadata.xml`, PEP 503 HTML, npm packuments) with race conditions; interrupted uploads leave partial releases visible; no RBAC, audit log, or OCI `/v2/` support. | Rebuilding and re-uploading full index files scales as `O(N)` per publish across object-store round trips; PackRat commits catalog metadata transactionally in `O(Δ)` staged files. |
 | **Separate single-format daemons** *(Verdaccio + pypiserver + BaGetter + Distribution)* | Four+ containers, separate credential stores, inconsistent auth/OIDC support, no shared audit trail, and no unified UI or cross-format provenance links. | Multiple runtimes multiply idle memory and cold-start overhead; PackRat serves all six formats from one Node.js event loop and one shared blob/database pool. |
-| **Heavy enterprise suites** *(Nexus Repository / Artifactory)* | Multi-GB JVM heap baselines, embedded or external search clusters, complex upgrade paths, and heavyweight UI workflows for straightforward first-party publishing. | Seconds-to-minutes startup and search-index lag; PackRat starts in under a second and queries indexed SQLite WAL / PostgreSQL tables directly with zero indexing delay. |
+| **Multi-service repository suites** *(Nexus Repository / Artifactory)* | Multi-GB JVM heap baselines, embedded or external search clusters, complex upgrade paths, and heavyweight UI workflows for straightforward first-party publishing. | Seconds-to-minutes startup and search-index lag; PackRat starts in under a second and queries indexed SQLite WAL / PostgreSQL tables directly with zero indexing delay. |
 | **Cloud SaaS registries** *(GitHub Packages / cloud artifact feeds)* | Artifacts and container layers traverse external WAN links on every CI build and cluster pull; format coverage is uneven (e.g., missing PyPI or generic bundles) and tied to vendor seat/egress pricing. | WAN latency and registry rate limits slow image pulls and dependency restores; PackRat streams blobs straight from local LAN/VPC NVMe disk at wire speed. |
 
 ### Why PackRat is fast
@@ -102,10 +143,10 @@ PackRat trades distributed multi-region storage engines for direct local-disk si
 
 ### Multi-format native package registries
 - **Maven (`/maven/<repository>`)**: Default `releases` repository plus administrator-created repositories; validates `.sha1`/`.md5`/`.sha256`/`.sha512` checksums against real bytes on commit and generates `maven-metadata.xml` dynamically.
-- **npm (`/npm/main`)**: Scoped (`@org/pkg`) and unscoped packages; extracts `package.json` directly from the uploaded `.tgz` tarball and computes `shasum` (SHA-1) and Subresource Integrity (`sha512-...`) server-side.
+- **npm (`/npm/main`)**: Scoped (`@org/pkg`) and unscoped packages; extracts `package.json` and `gitHead`/`repository` provenance directly from publish payloads and `.tgz` tarballs, computing `shasum` (SHA-1) and Subresource Integrity (`sha512-...`) server-side.
 - **NuGet v3 (`/nuget/main/v3/index.json`)**: Service index, registration leaves, flat-container downloads, search query endpoint, and `dotnet nuget push` (`PUT /nuget/main/api/v2/package` or transactional staging).
 - **PyPI (`/pypi/main/simple/`)**: PEP 503 simple repository index for `pip` and `uv`, transactional wheel/sdist upload via `twine` or `packrat pypi upload`, and PEP 592 release withdrawal (`data-yanked`) with mandatory reason tracking.
-- **OCI Distribution v1.1 (`/v2/`)**: Chunked and monolithic resumable blob uploads, multi-architecture image indexes, Helm charts, ORAS artifacts, `Range` blob reads, digest-consolidated tag UI, and safe zero-pull repository soft-deletion (`DELETE /api/oci/repositories/<name>`).
+- **OCI Distribution v1.1 (`/v2/`)**: Chunked and monolithic resumable blob uploads, multi-architecture image indexes, Helm charts, ORAS artifacts, `Range` blob reads, digest-consolidated tag UI, OCI label/annotation provenance extraction, and safe zero-pull repository soft-deletion (`DELETE /api/oci/repositories/<name>`).
 - **Generic Artifacts (`/artifacts/main`)**: Versioned multi-file bundles verified against a `packrat.v1.buildinfo` SHA-256 manifest, downloadable individually or streamed as `<version>.zip`.
 
 ### Atomic transactions & verifiable CI provenance
@@ -118,14 +159,24 @@ PackRat trades distributed multi-region storage engines for direct local-disk si
 - Unified RBAC (`/admin/roles`) combining auto-maintained `publish:<module>:<repository>` roles, custom sub-path permission rules, and OIDC `groups` claim mappings (including pre-mapping groups before first login).
 - SHA-256 hashed `pr_...` API keys (`/account/keys`) with per-key expiration, last-used tracking, read-only ceilings, and self-inspection via `GET /api/whoami` (`packrat whoami`).
 
-### Server-rendered Workbench UI & audit monitoring
-- Fast, zero-SPA server-rendered Mustache pages with dark/light theme support, cross-ecosystem search, copyable install/pull snippets, dependency tables, README rendering (HTML-escaped before Markdown parsing), and relative/local timestamp formatting.
+### Server-rendered 3-level Workbench UI & audit monitoring
+- Unified three-level package exploration across all six formats (**Repository List** &rarr; **Package Overview & Paginated Version History** &rarr; **Single Release Detail**) with full-width `Metadata & Provenance` tabs, copyable install/pull snippets, dependency tables, sanitized Markdown README rendering, and versioned static asset cache-busting.
 - Safe cleanup controls: administrators can delete unpulled Maven releases/packages (checked for zero downloads and zero in-repository POM dependents) and unused OCI repositories without disturbing shared CAS blobs.
 - Structured audit log (`/monitoring`) recording authentication, key lifecycle, uploads, downloads, provenance updates, withdrawals, and permission refusals.
 
 ### Built-in MCP server & Agent Skills Discovery
 - Stateless, read-only Streamable HTTP Model Context Protocol server at `POST /mcp` (`POST /api/mcp`) authenticated via `Authorization: Bearer pr_...`.
 - Public Agent Skills Discovery v0.2.0 endpoints (`/.well-known/agent-skills/index.json` and `/.well-known/skills/index.json`) serving SHA-256-verified `packrat-packages` and `packrat-server` skill archives matched to the running server version.
+
+## View more screenshots
+
+Explore the full UI gallery in [docs/screenshots.md](docs/screenshots.md):
+
+- [Multi-Format Registry Overview](docs/screenshots.md#overview) — Active repository mounts, telemetry counters, and paginated recently published releases across all six formats.
+- [OCI Container Registry & Consolidated Tag Provenance](docs/screenshots.md#oci-provenance) — Digest-grouped image tags, copyable pull commands, and clickable GitHub/CI provenance links.
+- [Transactional Maven Release Workbench](docs/screenshots.md#maven-workbench) — Single-release inspection with server-verified `SHA1`/`MD5` sidecars, Maven/Gradle snippets, and per-file download activity.
+- [Unified RBAC Roles, Path Grants & OIDC Group Mappings](docs/screenshots.md#access-control) — Custom path-prefix publish rules, auto-maintained repository roles, and SSO group mappings.
+- [Agent Skills Discovery & Streamable HTTP MCP Server](docs/screenshots.md#llm-tools) — Built-in `npx skills` installer commands and copyable `/mcp` client configurations.
 
 ## AI and MCP integration
 
@@ -323,7 +374,8 @@ packrat/
 │   ├── compose.yaml            # Hardened Docker Compose deployment (read-only rootfs, cap_drop ALL, /data volume)
 │   └── entrypoint.sh           # Arbitrary UID:GID nss_wrapper pass-through (never runs as root)
 ├── docs/
-│   ├── images/                 # Product UI screenshots referenced by README.md and docs/screenshots.md
+│   ├── images/                 # Theme-aware SVG wordmarks & Retina UI screenshots
+│   ├── lifecycle-stages-plan.md# Design plan for repository lifecycle schemes & stage--<tag> progression
 │   └── screenshots.md          # Full product UI screenshot gallery
 ├── packrat-server/             # @quantgebra/packrat-server — Express 5 server, UI, protocols, RBAC, and /mcp
 │   ├── docs/                   # Sign-in, Maven transactional deploy, npm, PyPI, and OCI protocol guides
@@ -341,7 +393,7 @@ packrat/
 │   ├── skills/                 # packrat-packages and packrat-server SKILL.md + progressive references
 │   └── tests/                  # Skill discovery and symlink installer tests
 └── scripts/
-    └── ci-publish-npm.mjs      # Monorepo version stamper and npm Trusted Publishing release script
+    └── ci-publish-npm.mjs      # Monorepo version stamper and npm OIDC Trusted Publishing release script
 ```
 
 ### Main packages
@@ -432,7 +484,7 @@ For persistent deployments, use [`docker/compose.yaml`](./docker/compose.yaml) (
 
 PackRat follows Semantic Versioning (`MAJOR.MINOR.PATCH`) synchronized across all three workspace packages (`@quantgebra/packrat-server`, `@quantgebra/packrat-cli`, and `@quantgebra/packrat-skills`):
 
-- **Tagged releases (`vX.Y.Z`)**: Pushing a `v*` Git tag publishes `X.Y.Z` under the `latest` dist-tag on npm and tags the container image as `X.Y.Z`, `X.Y`, and `latest`.
+- **Tagged releases (`vX.Y.Z`)**: Pushing a `v*` Git tag publishes `X.Y.Z` under the `latest` dist-tag on npm via GitHub Actions OIDC Trusted Publishing and tags the container image as `X.Y.Z`, `X.Y`, and `latest`.
 - **Mainline builds (`main`)**: Every push to `main` after full SQLite and PostgreSQL verification publishes monotonic prerelease npm packages (`X.Y.Z-dev.<commitCount>.g<shortSha>`) under the `dev` dist-tag and builds container images stamped `X.Y.Z-<commitCount>-<shortSha>`.
 - **Wire contracts**: Transaction reports (`packrat.v1.transaction`), generic artifact declarations (`packrat.v1.buildinfo`), Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and `/mcp` JSON-RPC schemas carry explicit schema/version identifiers validated at client and server boundaries.
 
@@ -450,9 +502,10 @@ PackRat is currently in **active pre-1.0 development (`0.1.0`)** and runs in dai
 * [x] OCI Distribution Spec v1.1 container & artifact registry with consolidated tag UI and safe soft-deletion
 * [x] Local accounts, OIDC Authorization Code + PKCE SSO, path-scoped RBAC, service accounts, and read-only API key ceilings
 * [x] Public Agent Skills Discovery (`/.well-known/agent-skills`) and stateless read-only Streamable HTTP `/mcp` server
-* [x] End-to-end GitHub & CI build provenance links across all six UIs, `/mcp`, transactions, and `packrat provenance set`
+* [x] End-to-end GitHub & CI build provenance links across all six 3-level package UIs, `/mcp`, transactions, and `packrat provenance set`
+* [ ] Repository lifecycle schemes (`dev -> stage -> prod`), uniform `stage--<tag>` URL filtering across all six formats, and build-dependency provenance ([design plan](./docs/lifecycle-stages-plan.md))
 * [ ] Configurable retention policies and scheduled garbage collection for untagged OCI manifests and unreferenced CAS blobs
-* [ ] Webhook and outbound event notifications on committed releases and OCI tag updates
+* [ ] Webhook and outbound event notifications on committed releases, promotions, and OCI tag updates
 * [ ] Package cryptographic signature and SLSA attestation verification views
 * [ ] Stabilized `1.0.0` schema baseline with versioned forward-only SQL migrations
 
@@ -486,13 +539,15 @@ Please **do not** report security vulnerabilities in public GitHub issues. Repor
 ## Links
 
 - **Documentation**:
-  - [Product UI screenshot gallery (`docs/screenshots.md`)](./docs/screenshots.md)
+  - [Product UI screenshot gallery (`docs/screenshots.md`)](docs/screenshots.md)
+  - [Repository lifecycle schemes & stage progression plan (`docs/lifecycle-stages-plan.md`)](./docs/lifecycle-stages-plan.md)
   - [PackRat Server package (`@quantgebra/packrat-server`)](./packrat-server/README.md)
   - [PackRat CLI reference (`@quantgebra/packrat-cli`)](./packrat-cli/README.md)
   - [PackRat Agent Skills (`@quantgebra/packrat-skills`)](./packrat-skills/README.md)
   - [Sign-in, OIDC & `auth` recovery CLI guide](./packrat-server/docs/sign-in.md)
   - [Maven transactional upload guide](./packrat-server/docs/packrat-maven-upload-guide.md)
   - [npm registry guide](./packrat-server/docs/npm/README.md)
+  - [PyPI registry guide](./packrat-server/docs/pypi/README.md)
   - [OCI registry guide](./packrat-server/docs/oci/README.md)
 - **Distributions**:
   - Container image: `ghcr.io/quantgebra/packrat`
@@ -503,4 +558,4 @@ Please **do not** report security vulnerabilities in public GitHub issues. Repor
 
 ---
 
-Copyright 2026 Quantelligent. Licensed under the [Apache License 2.0](./LICENSE).
+Copyright © 2026 Quantelligent. Licensed under the [Apache License 2.0](./LICENSE).
