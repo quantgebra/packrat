@@ -27,7 +27,7 @@ class CliFixture {
             schema: "packrat.v1.transaction", id,
             ownerId: "key:00000000-0000-4000-8000-000000000001", actorLabel: "worker:upload-client", status: "open",
             createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86400000).toISOString(),
-            source: {}, files: [],
+            source: {}, dependencies: [], files: [],
             uploadUrl: `${base}/transactions/${id}`, ...changes,
         };
     }

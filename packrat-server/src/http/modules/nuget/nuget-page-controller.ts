@@ -3,6 +3,8 @@
 
 import * as express from "express";
 import type {PublishedVersion} from "@/core/catalog/catalog-reader";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
@@ -122,7 +124,9 @@ type NugetPackageView = {
     versions: NugetVersionRowView[];
     dependencyGroups: NugetDependencyGroupView[];
     dependencyCount: number;
+    dependencyTabCount: number;
     hasDependencies: boolean;
+    dependencyDossier: DependencyDossierView;
     fileName: string;
     fileUrl: string;
     fileDownloads: string;
@@ -447,9 +451,10 @@ export class NugetPageController {
     // render Level 2 (/nuget-ui/package/:name): paginated table of all versions of a NuGet package.
     private async renderPackageOverview(req: express.Request, res: express.Response, name: string): Promise<void> {
         try {
-            const found: RegistrationAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
-            );
+            const found: RegistrationAndDownloads =
+                await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                    (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
+                );
             const registration: NugetRegistration | null = found.registration;
             const versions: NugetPackage[] = registration ? registration.versions.slice().reverse() : [];
             const latest: NugetPackage | undefined = versions[0];
@@ -529,9 +534,25 @@ export class NugetPageController {
         wantedVersion: string,
     ): Promise<void> {
         try {
-            const found: RegistrationAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.registrationWithCounts(entityManager, name),
-            );
+            const found: RegistrationAndDownloads & {dependencyDossier: DependencyDossierView} =
+                await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                    async (entityManager: EntityManager) => {
+                        const loaded: RegistrationAndDownloads = await this.registrationWithCounts(entityManager, name);
+                        const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                            entityManager,
+                            {
+                                mountPath: NugetModule.mount.path,
+                                format: "nuget",
+                                packageName: name,
+                                version: wantedVersion,
+                            },
+                        );
+                        return {
+                            ...loaded,
+                            dependencyDossier: dossier,
+                        };
+                    },
+                );
             const registration: NugetRegistration | null = found.registration;
             const versions: NugetPackage[] = registration ? registration.versions.slice().reverse() : [];
             const selected: NugetPackage | undefined = versions.find(
@@ -553,6 +574,9 @@ export class NugetPageController {
                 const manifest: NugetPackage["manifest"] = selected.manifest;
                 const dependencyGroups: NugetDependencyGroupView[] = NugetPageController.dependencyGroups(manifest);
                 const dependencyCount: number = dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
+                const dependencyTabCount: number = found.dependencyDossier.hasResolvedDependencies
+                    ? found.dependencyDossier.resolvedDependencyCount
+                    : dependencyCount;
                 const serviceIndexUrl: string = `${requestOrigin.originOf(req)}${NugetModule.mount.path}/v3/index.json`;
                 const encodedArchivePath: string = selected.archivePath
                     .split("/")
@@ -578,7 +602,9 @@ export class NugetPageController {
                     versions: this.versionRows(manifest.id, versions, selected, counts, found.publishedByVersionKey),
                     dependencyGroups,
                     dependencyCount,
+                    dependencyTabCount,
                     hasDependencies: dependencyCount > 0,
+                    dependencyDossier: found.dependencyDossier,
                     fileName: selected.fileName,
                     fileUrl: `${NugetModule.mount.path}/v3-flatcontainer/${encodedArchivePath}`,
                     fileDownloads: (countsByFile.get(selected.fileName) ?? 0).toLocaleString("en-US"),

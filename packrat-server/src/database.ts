@@ -15,6 +15,7 @@ import {RepositoryEntitySchema} from "@/core/namespace/repository-entity";
 import {GrantRuleRecordSchema} from "@/core/auth/persistence/grant-rule-record";
 import {AuditLogEntitySchema} from "@/core/audit/persistence/audit-log-entity";
 import {DownloadCountEntitySchema} from "@/core/stats/download-count-entity";
+import {ArtifactDependencyEntitySchema} from "@/core/dependencies/artifact-dependency-entity";
 import {TransactionEntitySchema} from "@/core/transactions/transaction-entity";
 import {TransactionFileEntitySchema} from "@/core/transactions/transaction-file-entity";
 import {CatalogPackageEntitySchema} from "@/core/catalog/catalog-package-entity";
@@ -30,6 +31,9 @@ import {OciBlobEntitySchema} from "@/modules/oci/persistence/oci-blob-entity";
 import {OciManifestEntitySchema} from "@/modules/oci/persistence/oci-manifest-entity";
 import {OciTagEntitySchema} from "@/modules/oci/persistence/oci-tag-entity";
 import {OciUploadEntitySchema} from "@/modules/oci/persistence/oci-upload-entity";
+import {TransactionOciBlobEntitySchema} from "@/modules/oci/persistence/transaction-oci-blob-entity";
+import {TransactionOciManifestEntitySchema} from "@/modules/oci/persistence/transaction-oci-manifest-entity";
+import {TransactionOciTagEntitySchema} from "@/modules/oci/persistence/transaction-oci-tag-entity";
 
 // =====================================================================================================================
 // one row returned by SQLite's pragma table_info(...) query.
@@ -51,6 +55,7 @@ export class Database {
         GrantRuleRecordSchema,
         AuditLogEntitySchema,
         DownloadCountEntitySchema,
+        ArtifactDependencyEntitySchema,
         TransactionEntitySchema,
         TransactionFileEntitySchema,
         CatalogPackageEntitySchema,
@@ -66,6 +71,9 @@ export class Database {
         OciManifestEntitySchema,
         OciTagEntitySchema,
         OciUploadEntitySchema,
+        TransactionOciBlobEntitySchema,
+        TransactionOciManifestEntitySchema,
+        TransactionOciTagEntitySchema,
         ...authSchemasModule.AUTH_SCHEMAS,
         ...rbacSchemasModule.RBAC_SCHEMAS,
     ] as EntitySchema[];

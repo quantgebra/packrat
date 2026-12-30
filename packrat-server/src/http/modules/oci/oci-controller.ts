@@ -1,4 +1,5 @@
-// the OCI Distribution Specification HTTP API under /v2, with authenticated pulls and upload-key-scoped pushes.
+// the OCI Distribution Specification HTTP API under /v2: read-only pulls on /v2/<repo>/..., and transactional staging
+// pushes (with intra-transaction Buildx/ORAS reads) under /v2/transactions/:id/<repo>/... promoted atomically on commit.
 import express from "express";
 import type {NextFunction, Request, RequestHandler, Response} from "express";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -7,6 +8,8 @@ import type {AuthController} from "@/http/auth/auth-controller";
 import type {AuditService} from "@/core/audit/audit-service";
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
 import type {DownloadStats} from "@/core/stats/download-stats";
+import {TransactionError} from "@/core/transactions/transaction";
+import type {TransactionService} from "@/core/transactions/transaction-service";
 import {OciModule} from "@/modules/oci/oci-module";
 import {OciDigest} from "@/modules/oci/oci-digest";
 import {OciError} from "@/modules/oci/oci-error";
@@ -16,6 +19,8 @@ import type {OciTagPage} from "@/modules/oci/persistence/oci-repository";
 import type {OciBlobEntity} from "@/modules/oci/persistence/oci-blob-entity";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 import type {OciUploadEntity} from "@/modules/oci/persistence/oci-upload-entity";
+import type {TransactionOciBlobEntity} from "@/modules/oci/persistence/transaction-oci-blob-entity";
+import type {TransactionOciManifestEntity} from "@/modules/oci/persistence/transaction-oci-manifest-entity";
 
 // =====================================================================================================================
 // one byte range requested for a blob.
@@ -40,6 +45,12 @@ export class OciController {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    private static readonly TXN_BLOB_UPLOADS_REGEXP: RegExp = /^\/v2\/transactions\/([^/]+)\/(.+)\/blobs\/uploads\/$/;
+    private static readonly TXN_BLOB_UPLOAD_REGEXP: RegExp =
+        /^\/v2\/transactions\/([^/]+)\/(.+)\/blobs\/uploads\/([0-9a-f-]{36})$/;
+    private static readonly TXN_BLOB_REGEXP: RegExp = /^\/v2\/transactions\/([^/]+)\/(.+)\/blobs\/([^/]+)$/;
+    private static readonly TXN_MANIFEST_REGEXP: RegExp = /^\/v2\/transactions\/([^/]+)\/(.+)\/manifests\/([^/]+)$/;
+
     private static readonly BLOB_UPLOADS_REGEXP: RegExp = /^\/v2\/(.+)\/blobs\/uploads\/$/;
     private static readonly BLOB_UPLOAD_REGEXP: RegExp = /^\/v2\/(.+)\/blobs\/uploads\/([0-9a-f-]{36})$/;
     private static readonly BLOB_REGEXP: RegExp = /^\/v2\/(.+)\/blobs\/([^/]+)$/;
@@ -70,10 +81,121 @@ export class OciController {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // convert a core TransactionError from /v2/transactions/:id/... into the standard OCI distribution error envelope.
+    private static translateTransactionError(error: TransactionError): OciError {
+        let result: OciError;
+        if (error.message === "transaction_not_found" || error.message === "invalid_transaction_id") {
+            result = new OciError(404, "NAME_UNKNOWN", "The publish transaction was not found.");
+        }
+        else if (error.message === "transaction_forbidden" || error.message === "upload_forbidden") {
+            result = new OciError(
+                403,
+                "DENIED",
+                "This credential may not publish to the requested transaction or OCI repository.",
+            );
+        }
+        else {
+            result = new OciError(error.status, "DENIED", "The publish transaction is not open.", error.message);
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionId(req: Request): string {
+        const result: string = String(req.params[0] ?? "");
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionRepositoryName(req: Request): string {
+        const result: string = OciRepository.requireRepositoryName(String(req.params[1] ?? ""));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionUploadId(req: Request): string {
+        const result: string = String(req.params[2] ?? "");
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionReference(req: Request): string {
+        const result: string = String(req.params[2] ?? "");
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static repositoryName(req: Request): string {
+        const result: string = OciRepository.requireRepositoryName(String(req.params[0] ?? ""));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static reference(req: Request): string {
+        const result: string = String(req.params[1] ?? "");
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static body(req: Request): Buffer {
+        const result: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static queryText(req: Request, name: string): string | null {
+        const value: unknown = req.query[name];
+        const result: string | null = typeof value === "string" ? value : null;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static tagCount(req: Request): number {
+        const text: string | null = OciController.queryText(req, "n");
+        let result: number = OciController.DEFAULT_TAG_COUNT;
+        if (text !== null) {
+            const isWholeNumber: boolean = /^\d+$/.test(text);
+            const parsed: number = Number(text);
+            const isInRange: boolean = parsed >= 1 && parsed <= OciController.MAXIMUM_TAG_COUNT;
+            if (!isWholeNumber || !isInRange) {
+                throw new OciError(400, "PAGINATION_INVALID", "The n parameter must be from 1 to 1000.", text);
+            }
+            result = parsed;
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static setTransactionUploadHeaders(res: Response, transactionId: string, upload: OciUploadEntity): void {
+        res.set("Location", OciController.transactionUploadPath(transactionId, upload.repositoryName, upload.id));
+        res.set("Docker-Upload-UUID", upload.id);
+        res.set("Range", `0-${Math.max(0, upload.size - 1)}`);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionUploadPath(transactionId: string, repositoryName: string, id: string): string {
+        const result: string = `/v2/transactions/${transactionId}/${repositoryName}/blobs/uploads/${id}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionBlobPath(transactionId: string, repositoryName: string, digest: string): string {
+        const result: string = `/v2/transactions/${transactionId}/${repositoryName}/blobs/${digest}`;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    private static transactionManifestPath(transactionId: string, repositoryName: string, digest: string): string {
+        const result: string = `/v2/transactions/${transactionId}/${repositoryName}/manifests/${digest}`;
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================
     private readonly ociRepository: OciRepository;
+    private readonly transactionService: TransactionService;
     private readonly authController: AuthController;
     private readonly auditService: AuditService;
     private readonly downloadStats: DownloadStats;
@@ -83,11 +205,13 @@ export class OciController {
     // -----------------------------------------------------------------------------------------------------------------
     constructor(
         ociRepository: OciRepository,
+        transactionService: TransactionService,
         authController: AuthController,
         auditService: AuditService,
         downloadStats: DownloadStats,
     ) {
         this.ociRepository = ociRepository;
+        this.transactionService = transactionService;
         this.authController = authController;
         this.auditService = auditService;
         this.downloadStats = downloadStats;
@@ -102,7 +226,8 @@ export class OciController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // connect the standard distribution routes; authentication runs before any request body is parsed.
+    // connect transactional staging routes first (/v2/transactions/:id/<repo>/...) followed by canonical read-only
+    // distribution routes (/v2/<repo>/...). Authentication runs before any request body is parsed.
     createRouter(): express.Router {
         const result: express.Router = express.Router();
         const machine: RequestHandler = this.authController.requirePackageActor.bind(this.authController);
@@ -112,15 +237,45 @@ export class OciController {
         });
         result.use("/v2", machine);
         result.get(["/v2", "/v2/"], this.endpoint(this.apiCheck));
-        result.post(OciController.BLOB_UPLOADS_REGEXP, this.blobBodyParser, this.endpoint(this.beginUpload));
-        result.get(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.uploadStatus));
-        result.patch(OciController.BLOB_UPLOAD_REGEXP, this.blobBodyParser, this.endpoint(this.appendUpload));
-        result.put(OciController.BLOB_UPLOAD_REGEXP, this.blobBodyParser, this.endpoint(this.finishUpload));
-        result.delete(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.cancelUpload));
+
+        // transactional staging routes under /v2/transactions/:id/<repo>/...
+        result.post(
+            OciController.TXN_BLOB_UPLOADS_REGEXP,
+            this.blobBodyParser,
+            this.endpoint(this.beginTransactionUpload),
+        );
+        result.get(OciController.TXN_BLOB_UPLOAD_REGEXP, this.endpoint(this.transactionUploadStatus));
+        result.patch(
+            OciController.TXN_BLOB_UPLOAD_REGEXP,
+            this.blobBodyParser,
+            this.endpoint(this.appendTransactionUpload),
+        );
+        result.put(
+            OciController.TXN_BLOB_UPLOAD_REGEXP,
+            this.blobBodyParser,
+            this.endpoint(this.finishTransactionUpload),
+        );
+        result.delete(OciController.TXN_BLOB_UPLOAD_REGEXP, this.endpoint(this.cancelTransactionUpload));
+        result.head(OciController.TXN_BLOB_REGEXP, this.endpoint(this.readTransactionBlob));
+        result.get(OciController.TXN_BLOB_REGEXP, this.endpoint(this.readTransactionBlob));
+        result.put(
+            OciController.TXN_MANIFEST_REGEXP,
+            this.manifestBodyParser,
+            this.endpoint(this.stageTransactionManifest),
+        );
+        result.head(OciController.TXN_MANIFEST_REGEXP, this.endpoint(this.readTransactionManifest));
+        result.get(OciController.TXN_MANIFEST_REGEXP, this.endpoint(this.readTransactionManifest));
+
+        // canonical read-only routes under /v2/<repo>/... (bare pushes are refused cleanly)
+        result.post(OciController.BLOB_UPLOADS_REGEXP, this.endpoint(this.refuseDirectPush));
+        result.get(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.refuseDirectPush));
+        result.patch(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.refuseDirectPush));
+        result.put(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.refuseDirectPush));
+        result.delete(OciController.BLOB_UPLOAD_REGEXP, this.endpoint(this.refuseDirectPush));
         result.head(OciController.BLOB_REGEXP, this.endpoint(this.readBlob));
         result.get(OciController.BLOB_REGEXP, this.endpoint(this.readBlob));
         result.delete(OciController.BLOB_REGEXP, this.endpoint(this.unsupportedContentChange));
-        result.put(OciController.MANIFEST_REGEXP, this.manifestBodyParser, this.endpoint(this.publishManifest));
+        result.put(OciController.MANIFEST_REGEXP, this.endpoint(this.refuseDirectPush));
         result.head(OciController.MANIFEST_REGEXP, this.endpoint(this.readManifest));
         result.get(OciController.MANIFEST_REGEXP, this.endpoint(this.readManifest));
         result.delete(OciController.MANIFEST_REGEXP, this.endpoint(this.unsupportedContentChange));
@@ -151,7 +306,10 @@ export class OciController {
 
     // -----------------------------------------------------------------------------------------------------------------
     // expected failures use the distribution error envelope; programming errors remain generic.
-    private failure(req: Request, res: Response, error: unknown): void {
+    private failure(req: Request, res: Response, rawError: unknown): void {
+        const error: unknown = rawError instanceof TransactionError
+            ? OciController.translateTransactionError(rawError)
+            : rawError;
         let status: number = 500;
         let code: string = "INTERNAL";
         let message: string = "The registry operation failed.";
@@ -199,122 +357,295 @@ export class OciController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // open a resumable session, or accept a complete blob when the digest query names one.
-    private async beginUpload(req: Request, res: Response): Promise<void> {
+    // reject bare non-transactional OCI pushes under /v2/<repo>/... so every push enters through /v2/transactions/:id/.
+    private async refuseDirectPush(req: Request, _res: Response): Promise<void> {
         const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const digestText: string | null = OciController.queryText(req, "digest");
-        const upload: OciUploadEntity = await this.transaction(
-            res,
-            async (entityManager: EntityManager): Promise<OciUploadEntity> =>
-                this.ociRepository.beginUpload(entityManager, repositoryName),
+        throw new OciError(
+            405,
+            "UNSUPPORTED",
+            `Direct OCI push is disabled; push to /v2/transactions/<id>/${repositoryName}.`,
+            repositoryName,
         );
-        await this.ociRepository.createUploadFile(upload.id);
-        if (digestText === null) {
-            OciController.setUploadHeaders(res, upload);
-            res.status(202).set("Content-Length", "0").end();
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // open a resumable session inside an open transaction, mount an existing cross-repo blob, or accept a single-POST
+    // blob when ?digest= is supplied.
+    private async beginTransactionUpload(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const mountDigestText: string | null = OciController.queryText(req, "mount");
+        const fromRepoText: string | null = OciController.queryText(req, "from");
+
+        let mountedBlob: TransactionOciBlobEntity | null = null;
+        if (mountDigestText !== null && fromRepoText !== null && OciDigest.isValid(mountDigestText)) {
+            let validFromRepo: string | null = null;
+            try {
+                validFromRepo = OciRepository.requireRepositoryName(fromRepoText);
+            }
+            catch {
+                validFromRepo = null;
+            }
+            if (validFromRepo !== null) {
+                const mountDigest: OciDigest = OciDigest.parse(mountDigestText);
+                mountedBlob = await this.transaction(
+                    res,
+                    async (entityManager: EntityManager): Promise<TransactionOciBlobEntity | null> => {
+                        await this.transactionService.authorizeParticipantWrite(
+                            entityManager,
+                            transactionId,
+                            req.auth!,
+                            namespacePath,
+                        );
+                        const mounted: TransactionOciBlobEntity | null = await this.ociRepository.mountTransactionBlob(
+                            entityManager,
+                            transactionId,
+                            repositoryName,
+                            validFromRepo,
+                            mountDigest,
+                        );
+                        return mounted;
+                    },
+                );
+            }
+        }
+
+        if (mountedBlob !== null) {
+            res.set(
+                "Location",
+                OciController.transactionBlobPath(transactionId, repositoryName, mountedBlob.digest),
+            );
+            res.set("Docker-Content-Digest", mountedBlob.digest);
+            res.status(201).set("Content-Length", "0").end();
         }
         else {
-            const bytes: Buffer = OciController.body(req);
-            await this.transaction(res, async (entityManager) => {
-                const current: OciUploadEntity = await this.ociRepository.upload(entityManager, upload.id, repositoryName);
-                await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
-            });
-            await this.completeUpload(req, res, upload.id, repositoryName, OciDigest.parse(digestText));
+            const digestText: string | null = OciController.queryText(req, "digest");
+            const upload: OciUploadEntity = await this.transaction(
+                res,
+                async (entityManager: EntityManager): Promise<OciUploadEntity> => {
+                    await this.transactionService.authorizeParticipantWrite(
+                        entityManager,
+                        transactionId,
+                        req.auth!,
+                        namespacePath,
+                    );
+                    const created: OciUploadEntity = this.ociRepository.beginTransactionUpload(
+                        entityManager,
+                        transactionId,
+                        repositoryName,
+                    );
+                    return created;
+                },
+            );
+            await this.ociRepository.createUploadFile(upload.id);
+            if (digestText === null) {
+                OciController.setTransactionUploadHeaders(res, transactionId, upload);
+                res.status(202).set("Content-Length", "0").end();
+            }
+            else {
+                const bytes: Buffer = OciController.body(req);
+                await this.transaction(res, async (entityManager: EntityManager) => {
+                    await this.transactionService.authorizeParticipantWrite(
+                        entityManager,
+                        transactionId,
+                        req.auth!,
+                        namespacePath,
+                    );
+                    const current: OciUploadEntity = await this.ociRepository.transactionUpload(
+                        entityManager,
+                        upload.id,
+                        transactionId,
+                        repositoryName,
+                    );
+                    await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
+                });
+                await this.completeTransactionUpload(
+                    req,
+                    res,
+                    transactionId,
+                    upload.id,
+                    repositoryName,
+                    OciDigest.parse(digestText),
+                );
+            }
         }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // append one chunk and report the new resumption offset.
-    private async appendUpload(req: Request, res: Response): Promise<void> {
-        const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const id: string = OciController.uploadId(req);
+    // append one chunk to an open transactional blob upload and report the new resumption offset.
+    private async appendTransactionUpload(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const id: string = OciController.transactionUploadId(req);
         const bytes: Buffer = OciController.body(req);
-        const upload: OciUploadEntity = await this.transaction(res, async (entityManager) => {
-            const current: OciUploadEntity = await this.ociRepository.upload(entityManager, id, repositoryName);
+        const upload: OciUploadEntity = await this.transaction(res, async (entityManager: EntityManager) => {
+            await this.transactionService.authorizeParticipantWrite(
+                entityManager,
+                transactionId,
+                req.auth!,
+                namespacePath,
+            );
+            const current: OciUploadEntity = await this.ociRepository.transactionUpload(
+                entityManager,
+                id,
+                transactionId,
+                repositoryName,
+            );
             await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
             return current;
         });
-        OciController.setUploadHeaders(res, upload);
+        OciController.setTransactionUploadHeaders(res, transactionId, upload);
         res.status(202).set("Content-Length", "0").end();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // append an optional final chunk, verify the digest and publish the blob.
-    private async finishUpload(req: Request, res: Response): Promise<void> {
-        const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const id: string = OciController.uploadId(req);
+    // append an optional final chunk, verify the digest, and stage the blob in the transaction.
+    private async finishTransactionUpload(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const id: string = OciController.transactionUploadId(req);
         const digestText: string | null = OciController.queryText(req, "digest");
         if (digestText === null) {
             throw new OciError(400, "DIGEST_INVALID", "Completing a blob upload requires its digest query parameter.");
         }
         const bytes: Buffer = OciController.body(req);
         if (bytes.length > 0) {
-            await this.transaction(res, async (entityManager) => {
-                const current: OciUploadEntity = await this.ociRepository.upload(entityManager, id, repositoryName);
+            await this.transaction(res, async (entityManager: EntityManager) => {
+                await this.transactionService.authorizeParticipantWrite(
+                    entityManager,
+                    transactionId,
+                    req.auth!,
+                    namespacePath,
+                );
+                const current: OciUploadEntity = await this.ociRepository.transactionUpload(
+                    entityManager,
+                    id,
+                    transactionId,
+                    repositoryName,
+                );
                 await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
             });
         }
-        await this.completeUpload(req, res, id, repositoryName, OciDigest.parse(digestText));
+        await this.completeTransactionUpload(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            OciDigest.parse(digestText),
+        );
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // store the completed file outside a database transaction, then make its repository record and close the upload.
-    private async completeUpload(
+    // store the completed file in CAS outside a database transaction, then record its transaction staging pointer.
+    private async completeTransactionUpload(
         req: Request,
         res: Response,
+        transactionId: string,
         id: string,
         repositoryName: string,
         expectedDigest: OciDigest,
     ): Promise<void> {
-        const pending: OciUploadEntity = await this.transaction(
-            res,
-            (entityManager) => this.ociRepository.upload(entityManager, id, repositoryName),
-        );
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const pending: OciUploadEntity = await this.transaction(res, async (entityManager: EntityManager) => {
+            await this.transactionService.authorizeParticipantWrite(
+                entityManager,
+                transactionId,
+                req.auth!,
+                namespacePath,
+            );
+            const loaded: OciUploadEntity = await this.ociRepository.transactionUpload(
+                entityManager,
+                id,
+                transactionId,
+                repositoryName,
+            );
+            return loaded;
+        });
         const storedDigest: OciDigest = await this.ociRepository.storeUpload(pending, expectedDigest);
-        const current: OciUploadEntity = await this.transaction(
+        const stagedBlob: TransactionOciBlobEntity = await this.transaction(
             res,
-            (entityManager) => this.ociRepository.upload(entityManager, id, repositoryName),
-        );
-        const blob: OciBlobEntity = await this.transaction(
-            res,
-            (entityManager) => this.ociRepository.completeUpload(entityManager, current, storedDigest),
+            async (entityManager: EntityManager): Promise<TransactionOciBlobEntity> => {
+                await this.transactionService.authorizeParticipantWrite(
+                    entityManager,
+                    transactionId,
+                    req.auth!,
+                    namespacePath,
+                );
+                const current: OciUploadEntity = await this.ociRepository.transactionUpload(
+                    entityManager,
+                    id,
+                    transactionId,
+                    repositoryName,
+                );
+                const completed: TransactionOciBlobEntity = await this.ociRepository.completeTransactionUpload(
+                    entityManager,
+                    current,
+                    storedDigest,
+                );
+                return completed;
+            },
         );
         await this.ociRepository.removeUploadFile(id);
-        res.set("Location", OciController.blobPath(repositoryName, storedDigest.value));
+        res.set("Location", OciController.transactionBlobPath(transactionId, repositoryName, storedDigest.value));
         res.set("Docker-Content-Digest", storedDigest.value);
         res.status(201).set("Content-Length", "0").end();
         this.auditService.record(new ExpressRequestFacts(req, res), {
-            action: "OCI_BLOB_UPLOADED",
+            action: "OCI_BLOB_STAGED",
             resourceType: "oci_blob",
-            resourceId: `${repositoryName}@${blob.digest}`,
+            resourceId: `${transactionId}:${repositoryName}@${stagedBlob.digest}`,
             statusCode: 201,
         });
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // report where a client may resume an upload.
-    private async uploadStatus(req: Request, res: Response): Promise<void> {
-        const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const upload: OciUploadEntity = await this.transaction(
-            res,
-            (entityManager) => this.ociRepository.upload(entityManager, OciController.uploadId(req), repositoryName),
-        );
-        OciController.setUploadHeaders(res, upload);
+    // report where a client may resume an upload within an open transaction.
+    private async transactionUploadStatus(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const upload: OciUploadEntity = await this.transaction(res, async (entityManager: EntityManager) => {
+            await this.transactionService.authorizeParticipantRead(
+                entityManager,
+                transactionId,
+                req.auth!,
+                namespacePath,
+            );
+            const loaded: OciUploadEntity = await this.ociRepository.transactionUpload(
+                entityManager,
+                OciController.transactionUploadId(req),
+                transactionId,
+                repositoryName,
+            );
+            return loaded;
+        });
+        OciController.setTransactionUploadHeaders(res, transactionId, upload);
         res.status(204).set("Content-Length", "0").end();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // cancel only the upload session; published content is unaffected.
-    private async cancelUpload(req: Request, res: Response): Promise<void> {
-        const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const id: string = OciController.uploadId(req);
-        await this.transaction(res, async (entityManager) => {
-            const upload: OciUploadEntity = await this.ociRepository.upload(entityManager, id, repositoryName);
+    // cancel only the resumable upload session inside an open transaction.
+    private async cancelTransactionUpload(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const id: string = OciController.transactionUploadId(req);
+        await this.transaction(res, async (entityManager: EntityManager) => {
+            await this.transactionService.authorizeParticipantWrite(
+                entityManager,
+                transactionId,
+                req.auth!,
+                namespacePath,
+            );
+            const upload: OciUploadEntity = await this.ociRepository.transactionUpload(
+                entityManager,
+                id,
+                transactionId,
+                repositoryName,
+            );
             upload.delete(entityManager);
         });
         await this.ociRepository.removeUploadFile(id);
@@ -322,29 +653,136 @@ export class OciController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // publish a manifest or index after all its references have been checked.
-    private async publishManifest(req: Request, res: Response): Promise<void> {
-        const repositoryName: string = OciController.repositoryName(req);
-        this.requireWrite(req, repositoryName);
-        const reference: string = OciController.reference(req);
+    // serve HEAD/GET for blobs within an open transaction (seeing both staged and already-committed repository blobs,
+    // without incrementing pull download counters).
+    private async readTransactionBlob(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const digest: OciDigest = OciDigest.parse(OciController.transactionReference(req));
+        const blob: {digest: string; size: number} | null = await this.transaction(
+            res,
+            async (entityManager: EntityManager) => {
+                await this.transactionService.authorizeParticipantRead(
+                    entityManager,
+                    transactionId,
+                    req.auth!,
+                    namespacePath,
+                );
+                const found: {digest: string; size: number} | null = await this.ociRepository.stagedOrPublishedBlob(
+                    entityManager,
+                    transactionId,
+                    repositoryName,
+                    digest,
+                );
+                return found;
+            },
+        );
+        if (blob === null) {
+            throw new OciError(404, "BLOB_UNKNOWN", "The blob is unknown in this repository.", digest.value);
+        }
+        const range: OciByteRange | null = OciController.byteRange(req.get("Range"), blob.size);
+        const status: number = range === null ? 200 : 206;
+        const contentLength: number = range === null ? blob.size : range.end - range.start + 1;
+        res.set("Content-Type", "application/octet-stream");
+        res.set("Docker-Content-Digest", blob.digest);
+        res.set("Accept-Ranges", "bytes");
+        res.set("Content-Length", String(contentLength));
+        if (range !== null) {
+            res.set("Content-Range", `bytes ${range.start}-${range.end}/${blob.size}`);
+        }
+        if (req.method === "HEAD") {
+            res.status(status).end();
+        }
+        else {
+            const bytes: Buffer = await this.ociRepository.readBlob(digest);
+            const content: Buffer = range === null ? bytes : bytes.subarray(range.start, range.end + 1);
+            res.status(status).send(content);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // stage a manifest or multi-platform image index inside an open transaction after checking all descriptors.
+    private async stageTransactionManifest(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const reference: string = OciController.transactionReference(req);
         const manifest: OciManifest = OciManifest.parse(OciController.body(req), req.get("Content-Type"));
         await this.ociRepository.storeManifest(manifest);
-        const stored: OciManifestEntity = await this.transaction(
+        const staged: TransactionOciManifestEntity = await this.transaction(
             res,
-            (entityManager) => this.ociRepository.publishManifest(entityManager, repositoryName, manifest, reference),
+            async (entityManager: EntityManager): Promise<TransactionOciManifestEntity> => {
+                await this.transactionService.authorizeParticipantWrite(
+                    entityManager,
+                    transactionId,
+                    req.auth!,
+                    namespacePath,
+                );
+                const saved: TransactionOciManifestEntity = await this.ociRepository.stageManifest(
+                    entityManager,
+                    transactionId,
+                    repositoryName,
+                    manifest,
+                    reference,
+                );
+                return saved;
+            },
         );
-        res.set("Location", OciController.manifestPath(repositoryName, stored.digest));
-        res.set("Docker-Content-Digest", stored.digest);
+        res.set("Location", OciController.transactionManifestPath(transactionId, repositoryName, staged.digest));
+        res.set("Docker-Content-Digest", staged.digest);
         if (manifest.subjectDescriptor !== null) {
             res.set("OCI-Subject", manifest.subjectDescriptor.digest.value);
         }
         res.status(201).set("Content-Length", "0").end();
         this.auditService.record(new ExpressRequestFacts(req, res), {
-            action: "OCI_MANIFEST_PUBLISHED",
+            action: "OCI_MANIFEST_STAGED",
             resourceType: "oci_manifest",
-            resourceId: `${repositoryName}@${stored.digest}`,
+            resourceId: `${transactionId}:${repositoryName}@${staged.digest}`,
             statusCode: 201,
         });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // serve HEAD/GET for manifests within an open transaction (for Buildx multi-arch index & attestation verification).
+    private async readTransactionManifest(req: Request, res: Response): Promise<void> {
+        const transactionId: string = OciController.transactionId(req);
+        const repositoryName: string = OciController.transactionRepositoryName(req);
+        const namespacePath: string = OciModule.mount.resolve(repositoryName);
+        const reference: string = OciController.transactionReference(req);
+        const manifest: {digest: string; mediaType: string; size: number} | null = await this.transaction(
+            res,
+            async (entityManager: EntityManager) => {
+                await this.transactionService.authorizeParticipantRead(
+                    entityManager,
+                    transactionId,
+                    req.auth!,
+                    namespacePath,
+                );
+                const found: {digest: string; mediaType: string; size: number} | null =
+                    await this.ociRepository.stagedOrPublishedManifest(
+                        entityManager,
+                        transactionId,
+                        repositoryName,
+                        reference,
+                    );
+                return found;
+            },
+        );
+        if (manifest === null) {
+            throw new OciError(404, "MANIFEST_UNKNOWN", "The manifest or tag is unknown.", reference);
+        }
+        res.set("Content-Type", manifest.mediaType);
+        res.set("Docker-Content-Digest", manifest.digest);
+        res.set("ETag", `"${manifest.digest}"`);
+        res.set("Content-Length", String(manifest.size));
+        if (req.method === "HEAD") {
+            res.status(200).end();
+        }
+        else {
+            const bytes: Buffer = await this.ociRepository.readBlob(OciDigest.parse(manifest.digest));
+            res.status(200).send(bytes);
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -464,15 +902,6 @@ export class OciController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // only an upload key whose /oci/main scope contains the repository may change it.
-    private requireWrite(req: Request, repositoryName: string): void {
-        const namespacePath: string = OciModule.mount.resolve(repositoryName);
-        if (req.auth?.canWrite(namespacePath) !== true) {
-            throw new OciError(403, "DENIED", "This credential may not publish to the requested repository.", repositoryName);
-        }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
     private recordDownload(
         req: Request,
         res: Response,
@@ -498,78 +927,6 @@ export class OciController {
     // -----------------------------------------------------------------------------------------------------------------
     private transaction<T>(res: Response, work: (entityManager: EntityManager) => Promise<T>): Promise<T> {
         const result: Promise<T> = requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(work);
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static repositoryName(req: Request): string {
-        const result: string = OciRepository.requireRepositoryName(String(req.params[0] ?? ""));
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static uploadId(req: Request): string {
-        const result: string = String(req.params[1] ?? "");
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static reference(req: Request): string {
-        const result: string = String(req.params[1] ?? "");
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static body(req: Request): Buffer {
-        const result: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static queryText(req: Request, name: string): string | null {
-        const value: unknown = req.query[name];
-        const result: string | null = typeof value === "string" ? value : null;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static tagCount(req: Request): number {
-        const text: string | null = OciController.queryText(req, "n");
-        let result: number = OciController.DEFAULT_TAG_COUNT;
-        if (text !== null) {
-            const isWholeNumber: boolean = /^\d+$/.test(text);
-            const parsed: number = Number(text);
-            const isInRange: boolean = parsed >= 1 && parsed <= OciController.MAXIMUM_TAG_COUNT;
-            if (!isWholeNumber || !isInRange) {
-                throw new OciError(400, "PAGINATION_INVALID", "The n parameter must be from 1 to 1000.", text);
-            }
-            result = parsed;
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static setUploadHeaders(res: Response, upload: OciUploadEntity): void {
-        res.set("Location", OciController.uploadPath(upload.repositoryName, upload.id));
-        res.set("Docker-Upload-UUID", upload.id);
-        res.set("Range", `0-${Math.max(0, upload.size - 1)}`);
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static uploadPath(repositoryName: string, id: string): string {
-        const result: string = `/v2/${repositoryName}/blobs/uploads/${id}`;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static blobPath(repositoryName: string, digest: string): string {
-        const result: string = `/v2/${repositoryName}/blobs/${digest}`;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    private static manifestPath(repositoryName: string, digest: string): string {
-        const result: string = `/v2/${repositoryName}/manifests/${digest}`;
         return result;
     }
 }

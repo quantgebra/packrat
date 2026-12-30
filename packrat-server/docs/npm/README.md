@@ -36,8 +36,10 @@ key whose repositories include `/npm/main`, which an administrator creates on th
 
 ## Publish
 
-Run `npm publish` as usual. Each publish is one transaction, opened, written and committed in the same request, so it
-follows the same rules as any other upload:
+Open a [transaction](../development/transactions.md#npm) and point `npm publish` at its npm URL,
+`<uploadUrl>/npm/main/` (bare `PUT /npm/main/<name>` pushes without a transaction are refused with `405
+transaction_required`). Each `npm publish` into `<uploadUrl>/npm/main/` stages the tarball, and committing the
+transaction publishes every staged package at once:
 
 - What the registry says about a version comes from the `package.json` inside its tarball, never from the document npm
   sends beside it. The name and version must be ones npm accepts for new packages: lower-case, URL-safe names and
@@ -46,13 +48,11 @@ follows the same rules as any other upload:
 - A published version is sealed. Publishing it again is refused (409 `version_exists`), as on the public registry.
 - The latest version is computed: the highest release, or the highest prerelease when there is no release. Other
   dist-tags, such as `npm publish --tag next`, are accepted but not kept yet.
-- `npm deprecate`, `npm unpublish` and `npm dist-tag` are not supported yet; they are refused with
+- `npm deprecate`, `npm unpublish` and `npm dist-tag` are not supported; they are refused with
   `unsupported_publish` or not found.
 
-To publish several packages together, such as the packages of a workspace, open a
-[transaction](../development/transactions.md#npm) and use its npm URL, `<uploadUrl>/npm/main/`, as the registry: each
-`npm publish` there is only staged, and committing the transaction publishes them all at once. npm sends a token only
-to the registry URL it is configured for, so that URL needs its own `_authToken` line.
+npm sends a token only to the registry URL it is configured for, so the transaction registry URL needs its own
+`_authToken` line.
 
 Refused publishes answer with the message npm prints in the body's `error` field and PackRat's error code in `code`.
 

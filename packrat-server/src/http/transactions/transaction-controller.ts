@@ -47,7 +47,7 @@ export class TransactionController {
         }
         else {
             const message: string = error instanceof Error ? error.message : "";
-            const expected: string[] = ["invalid_github_commit", "invalid_github_repo", "invalid_build_url", "invalid_build_label", "invalid_pom", "invalid_file_name", "invalid_checksum", "package_identity_mismatch", "distribution_type_mismatch", "checksum_mismatch", "invalid_project_name", "invalid_python_version", "invalid_distribution_filename", "invalid_upload_form", "unsupported_upload_action", "unsupported_distribution_type", "attestations_not_supported", "invalid_package_archive_or_metadata"];
+            const expected: string[] = ["invalid_github_commit", "invalid_github_repo", "invalid_build_url", "invalid_build_label", "invalid_dependencies", "unmatched_dependency_bundle", "invalid_pom", "invalid_file_name", "invalid_checksum", "package_identity_mismatch", "distribution_type_mismatch", "checksum_mismatch", "invalid_project_name", "invalid_python_version", "invalid_distribution_filename", "invalid_upload_form", "unsupported_upload_action", "unsupported_distribution_type", "attestations_not_supported", "invalid_package_archive_or_metadata"];
             if (expected.includes(message)) {
                 res.status(400).json({ error: message });
             }

@@ -52,10 +52,20 @@ describe("overview and global search page", () => {
                 description: "Design tokens and components",
             }),
         );
+        const npmTxn1: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send({})
+            .expect(201);
+        const npmTxn1Id: string = (npmTxn1.body as {id: string}).id;
         await request(testServer.app)
-            .put("/npm/main/@quant%2fui-kit")
+            .put(`/transactions/${npmTxn1Id}/npm/main/@quant%2fui-kit`)
             .set("Authorization", `Bearer ${uploadKey}`)
             .send(npmTestPackage.publishDocument(npmManifest, npmTarball))
+            .expect(200);
+        await request(testServer.app)
+            .post(`/transactions/${npmTxn1Id}/commit`)
+            .set("Authorization", `Bearer ${uploadKey}`)
             .expect(200);
         await new GenericPackage(
             "bundle-cli",
@@ -145,10 +155,20 @@ describe("overview and global search page", () => {
                 description: "Paginated npm package",
             }),
         );
+        const npmTxn2: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send({})
+            .expect(201);
+        const npmTxn2Id: string = (npmTxn2.body as {id: string}).id;
         await request(testServer.app)
-            .put("/npm/main/@quant%2fpaged-pkg")
+            .put(`/transactions/${npmTxn2Id}/npm/main/@quant%2fpaged-pkg`)
             .set("Authorization", `Bearer ${uploadKey}`)
             .send(npmTestPackage.publishDocument(npmManifest, npmTarball))
+            .expect(200);
+        await request(testServer.app)
+            .post(`/transactions/${npmTxn2Id}/commit`)
+            .set("Authorization", `Bearer ${uploadKey}`)
             .expect(200);
 
         const browser: ReturnType<typeof request.agent> = await testUtils.loginTestUser(

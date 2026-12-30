@@ -1,8 +1,7 @@
 // this is the npm registry protocol under the npm mount: the package documents npm installs from, tarball downloads,
-// npm publish, and the ping and whoami checks. Each publish is one transaction of uploads opened, written and committed
-// in the request's database transaction, with the same rules as any other upload; a publish to a transaction's npm URL is only staged in it,
-// so several packages can be committed together. Error bodies carry the message npm prints in their error field
-// and PackRat's error code in their code field.
+// transactional npm publish staging under /transactions/:id/npm/main, and the ping and whoami checks. Direct bare
+// publishes to /npm/main are refused so every publish enters through an explicit transaction. Error bodies carry the
+// message npm prints in their error field and PackRat's error code in their code field.
 
 import * as express from "express";
 import {NextFunction, Request, RequestHandler, Response} from "express";
@@ -17,12 +16,9 @@ import type {NpmRelease} from "@/modules/npm/npm-release";
 import type {NpmRepository} from "@/modules/npm/persistence/npm-repository";
 import type {AuditService} from "@/core/audit/audit-service";
 import type {DownloadStats} from "@/core/stats/download-stats";
-import {GitHubTraceability} from "@/core/transactions/github-traceability";
 import type {TransactionService} from "@/core/transactions/transaction-service";
 import type {IncomingFile} from "@/core/transactions/transaction-publisher";
-import {TransactionError, Transaction} from "@/core/transactions/transaction";
-import type {TransactionSource} from "@/core/transactions/transaction";
-import type {Actor} from "@/core/auth/actor";
+import {TransactionError} from "@/core/transactions/transaction";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
@@ -94,12 +90,45 @@ export class NpmRegistryController {
     private readonly downloadStats: DownloadStats;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(entityManager: EntityManager, npmRepository: NpmRepository, transactionService: TransactionService, auditService: AuditService, downloadStats: DownloadStats) {
+    constructor(
+        entityManager: EntityManager,
+        npmRepository: NpmRepository,
+        transactionService: TransactionService,
+        auditService: AuditService,
+        downloadStats: DownloadStats,
+    ) {
         this.entityManager = entityManager;
         this.npmRepository = npmRepository;
         this.transactionService = transactionService;
         this.auditService = auditService;
         this.downloadStats = downloadStats;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // connect the canonical read-only registry paths; direct PUT publishes without a transaction are refused.
+    createRouter(): express.Router {
+        const result: express.Router = express.Router();
+        result.get("/-/ping", this.ping.bind(this));
+        result.get("/-/whoami", this.whoami.bind(this));
+        result.get(["/:name/-/:file", "/:scope/:name/-/:file"], this.endpoint(this.tarball));
+        result.get(["/:name", "/:scope/:name"], this.endpoint(this.packument));
+        result.put(["/:name", "/:scope/:name"], this.refuseDirectPublish.bind(this));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // connect a transaction's npm URL, which npm publish uses as its registry: a publish there is staged in the
+    // transaction, and the package documents npm reads before publishing are the published ones.
+    transactionRouter(requireActor: RequestHandler): express.Router {
+        const result: express.Router = express.Router();
+        const parseDocument: RequestHandler = express.json({limit: NpmRegistryController.MAXIMUM_PUBLISH_BYTES});
+        const registry: string = `/transactions/:id${NpmModule.mount.path}`;
+        const packageNames: string[] = [`${registry}/:name`, `${registry}/:scope/:name`];
+        result.get(`${registry}/-/ping`, requireActor, this.ping.bind(this));
+        result.get(`${registry}/-/whoami`, requireActor, this.whoami.bind(this));
+        result.get(packageNames, requireActor, this.endpoint(this.packument));
+        result.put(packageNames, requireActor, parseDocument, this.endpoint(this.publish), this.bodyError.bind(this));
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -112,7 +141,14 @@ export class NpmRegistryController {
 
     // -----------------------------------------------------------------------------------------------------------------
     // record one publish or download with its outcome in the audit log.
-    private record(req: Request, res: Response, action: string, resourceId: string | null, statusCode: number, failureReason?: string): void {
+    private record(
+        req: Request,
+        res: Response,
+        action: string,
+        resourceId: string | null,
+        statusCode: number,
+        failureReason?: string,
+    ): void {
         this.auditService.record(
             new ExpressRequestFacts(req, res),
             {
@@ -139,13 +175,31 @@ export class NpmRegistryController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // refuse direct bare publishes to /npm/main so every npm publish runs inside an explicit transaction.
+    private refuseDirectPublish(req: Request, res: Response): void {
+        const name: NpmPackageName | null = NpmRegistryController.packageName(req);
+        const resourceId: string | null = name !== null ? name.fullName : null;
+        this.record(req, res, "NPM_PACKAGE_PUBLISHED", resourceId, 405, "transaction_required");
+        const body: NpmErrorBody = {
+            error: "Direct npm publish is disabled; stage into an open transaction at /transactions/<id>/npm/main.",
+            code: "transaction_required",
+        };
+        res.status(405).json(body);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // send the package document of a published package.
     private async packument(req: Request, res: Response): Promise<void> {
         const name: NpmPackageName | null = NpmRegistryController.packageName(req);
-        const releases: NpmRelease[] = name !== null ? await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-            (entityManager: EntityManager) => this.npmRepository.releases(entityManager, name),
-        ) : [];
-        const document: NpmPackument | null = npmPackument.buildPackument(releases, NpmRegistryController.registryUrl(req));
+        const releases: NpmRelease[] = name !== null
+            ? await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                (entityManager: EntityManager) => this.npmRepository.releases(entityManager, name),
+            )
+            : [];
+        const document: NpmPackument | null = npmPackument.buildPackument(
+            releases,
+            NpmRegistryController.registryUrl(req),
+        );
         if (document !== null) {
             res.json(document);
         }
@@ -167,7 +221,8 @@ export class NpmRegistryController {
         let release: NpmRelease | null = null;
         if (isTarballName) {
             release = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.npmRepository.release(entityManager, name!, fileName.slice(prefix.length, -".tgz".length)),
+                (entityManager: EntityManager) =>
+                    this.npmRepository.release(entityManager, name!, fileName.slice(prefix.length, -".tgz".length)),
             );
         }
         if (release !== null) {
@@ -192,55 +247,6 @@ export class NpmRegistryController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // open a transaction of uploads, write the tarball and commit it, in the caller's transaction.
-    private async publishIn(entityManager: EntityManager, actor: Actor, document: NpmPublishDocument): Promise<void> {
-        let initialSource: TransactionSource | undefined;
-        if (GitHubTraceability.hasAnyField(document.source)) {
-            initialSource = document.source;
-        }
-        const transaction: Transaction = this.transactionService.begin(entityManager, actor, initialSource);
-        const file: IncomingFile = {
-            path: document.packageName.tarballPath(document.version),
-            buffer: document.tarball,
-            input: document.source,
-        };
-        await this.transactionService.stage(entityManager, transaction.id, actor, NpmModule.mount, [file]);
-        await this.transactionService.commit(entityManager, transaction.id, actor);
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // publish one version through a transaction of uploads opened, written and committed in the request's database
-    // transaction; a refused publish stores nothing.
-    private async publishVersion(req: Request, res: Response, document: NpmPublishDocument): Promise<void> {
-        const resourceId: string = `${document.packageName.fullName}@${document.version}`;
-        const actor: Actor = req.auth!;
-        try {
-            await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.publishIn(entityManager, actor, document),
-            );
-            this.record(req, res, "NPM_PACKAGE_PUBLISHED", resourceId, 200);
-            res.json({
-                ok: true,
-                id: document.packageName.fullName,
-            });
-        }
-        catch (thrown: unknown) {
-            const error: unknown = TransactionError.ofDatabase(thrown);
-            if (error instanceof TransactionError) {
-                this.record(req, res, "NPM_PACKAGE_PUBLISHED", resourceId, error.status, error.message);
-                const body: NpmErrorBody = {
-                    error: NpmRegistryController.refusal(error, document),
-                    code: error.message,
-                };
-                res.status(error.status).json(body);
-            }
-            else {
-                throw error;
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
     // write one version into a transaction the client opened, without committing it; the transaction stays open after
     // a refusal, so the client can fix the package and publish it again.
     private async stageVersion(req: Request, res: Response, document: NpmPublishDocument): Promise<void> {
@@ -252,7 +258,13 @@ export class NpmRegistryController {
                 input: document.source,
             };
             await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.transactionService.stage(entityManager, routeParams.routeParam(req, "id"), req.auth!, NpmModule.mount, [file]),
+                (entityManager: EntityManager) => this.transactionService.stage(
+                    entityManager,
+                    routeParams.routeParam(req, "id"),
+                    req.auth!,
+                    NpmModule.mount,
+                    [file],
+                ),
             );
             res.json({
                 ok: true,
@@ -275,20 +287,13 @@ export class NpmRegistryController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // accept npm publish for the package named by the URL: into the transaction the URL names, or through a transaction
-    // of its own.
+    // accept npm publish for the package named by the transaction's npm URL.
     private async publish(req: Request, res: Response): Promise<void> {
         const name: NpmPackageName | null = NpmRegistryController.packageName(req);
-        const isIntoTransaction: boolean = routeParams.routeParam(req, "id") !== "";
         if (name !== null) {
             try {
                 const document: NpmPublishDocument = NpmPublishDocument.parse(req.body, name);
-                if (isIntoTransaction) {
-                    await this.stageVersion(req, res, document);
-                }
-                else {
-                    await this.publishVersion(req, res, document);
-                }
+                await this.stageVersion(req, res, document);
             }
             catch (error: unknown) {
                 if (error instanceof NpmPublishError) {
@@ -333,32 +338,5 @@ export class NpmRegistryController {
         else {
             next(error);
         }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // connect the registry paths; the checks under /-/ come first, since a package path would match them too.
-    createRouter(): express.Router {
-        const result: express.Router = express.Router();
-        const parseDocument: RequestHandler = express.json({limit: NpmRegistryController.MAXIMUM_PUBLISH_BYTES});
-        result.get("/-/ping", this.ping.bind(this));
-        result.get("/-/whoami", this.whoami.bind(this));
-        result.get(["/:name/-/:file", "/:scope/:name/-/:file"], this.endpoint(this.tarball));
-        result.get(["/:name", "/:scope/:name"], this.endpoint(this.packument));
-        result.put(["/:name", "/:scope/:name"], parseDocument, this.endpoint(this.publish), this.bodyError.bind(this));
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // connect a transaction's npm URL, which npm publish uses as its registry: a publish there is staged in the
-    // transaction, and the package documents npm reads before publishing are the published ones.
-    transactionRouter(requireActor: RequestHandler): express.Router {
-        const result: express.Router = express.Router();
-        const parseDocument: RequestHandler = express.json({limit: NpmRegistryController.MAXIMUM_PUBLISH_BYTES});
-        const registry: string = `/transactions/:id${NpmModule.mount.path}`;
-        const packageNames: string[] = [`${registry}/:name`, `${registry}/:scope/:name`];
-        result.get(`${registry}/-/whoami`, requireActor, this.whoami.bind(this));
-        result.get(packageNames, requireActor, this.endpoint(this.packument));
-        result.put(packageNames, requireActor, parseDocument, this.endpoint(this.publish), this.bodyError.bind(this));
-        return result;
     }
 }

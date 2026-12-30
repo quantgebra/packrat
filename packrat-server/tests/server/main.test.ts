@@ -203,8 +203,21 @@ describe("Server application boundaries", () => {
         await second.packRatServer.open();
         const uploadKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
         const archive: Buffer = NugetPackage.create(new NugetManifest("Demo", "1.0.0", "", "test"), []).toBuffer();
-        await request(first.httpServer.application).put("/nuget/main/api/v2/package").set("X-NuGet-ApiKey", uploadKey)
-            .set("Content-Type", "application/octet-stream").send(archive).expect(201);
+        const nugetTxn: request.Response = await request(first.httpServer.application)
+            .post("/transactions")
+            .set("X-NuGet-ApiKey", uploadKey)
+            .send({})
+            .expect(201);
+        await request(first.httpServer.application)
+            .put(`/transactions/${nugetTxn.body.id}/nuget/main/api/v2/package`)
+            .set("X-NuGet-ApiKey", uploadKey)
+            .set("Content-Type", "application/octet-stream")
+            .send(archive)
+            .expect(201);
+        await request(first.httpServer.application)
+            .post(`/transactions/${nugetTxn.body.id}/commit`)
+            .set("X-NuGet-ApiKey", uploadKey)
+            .expect(200);
         const listed: NugetPackage[] = await second.packRatServer.nuget!.nugetRepository.list(second.packRatServer.entityManager.fork());
         expect(listed.map((pkg) => `${pkg.manifest.id}:${pkg.manifest.version}`)).toEqual(["Demo:1.0.0"]);
         await request(first.httpServer.application).get("/maven/releases/com/example/demo/maven-metadata.xml").set("X-NuGet-ApiKey", uploadKey).expect(404);

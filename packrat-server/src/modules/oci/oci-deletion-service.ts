@@ -3,6 +3,7 @@
 
 import type {EntityManager} from "@mikro-orm/sql";
 import {CatalogSequenceEntity} from "@/core/catalog/catalog-sequence-entity";
+import {ArtifactDependencyEntity} from "@/core/dependencies/artifact-dependency-entity";
 import {RepositoryEntity} from "@/core/namespace/repository-entity";
 import {DownloadCountEntity} from "@/core/stats/download-count-entity";
 import {OciModule} from "@/modules/oci/oci-module";
@@ -102,6 +103,12 @@ export class OciDeletionService {
         for (const count of downloadCounts) {
             count.delete(entityManager);
         }
+        await ArtifactDependencyEntity.deleteForPackage(
+            entityManager,
+            OciModule.mount.path,
+            "oci",
+            validRepositoryName,
+        );
 
         const openUploads: OciUploadEntity[] = await OciUploadEntity.listByRepository(
             entityManager,

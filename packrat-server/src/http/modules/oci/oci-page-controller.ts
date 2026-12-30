@@ -11,6 +11,8 @@ import type {AuthorizationPolicy} from "@/core/auth/authorization-policy";
 import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads} from "@/core/stats/download-stats";
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
 import type {AuthController} from "@/http/auth/auth-controller";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
@@ -230,6 +232,7 @@ type OciVersionView = {
     descriptorCount: number;
     childManifests: OciChildManifestRowView[];
     blobDescriptors: OciBlobDescriptorRowView[];
+    dependencyDossier: DependencyDossierView;
     annotations: OciAnnotationRowView[];
     annotationCount: number;
     pullByTag: string | null;
@@ -739,8 +742,10 @@ export class OciPageController {
             const dockerLoginCommand: string = `docker login ${registryHost}`;
             const pushSetupSnippet: string =
                 `${dockerLoginCommand}\n`
-                + `docker tag my-app:1.0.0 ${registryHost}/team/my-app:1.0.0\n`
-                + `docker push ${registryHost}/team/my-app:1.0.0`;
+                + `TXN_ID=$(packrat transaction start --github-env)\n`
+                + `docker tag my-app:1.0.0 ${registryHost}/transactions/$TXN_ID/team/my-app:1.0.0\n`
+                + `docker push ${registryHost}/transactions/$TXN_ID/team/my-app:1.0.0\n`
+                + `packrat transaction commit "$TXN_ID"`;
             const content: string = this.indexTemplate.render({
                 dockerLoginCommand,
                 pushSetupSnippet,
@@ -1206,6 +1211,16 @@ export class OciPageController {
                     totalBlobSize = OciPageController.formatSize(totalBlobBytes);
                 }
                 const selectedManifestDownloads: number = downloadsByDigest.get(selectedManifest.digest) ?? 0;
+                const dependencyDossier: DependencyDossierView = await requestEntityManagers
+                    .entityManagerOf<EntityManager>(res)
+                    .transactional((entityManager: EntityManager) =>
+                        dependencyViewModule.loadDependencyDossier(entityManager, {
+                            mountPath: OciModule.mount.path,
+                            format: "oci",
+                            packageName: repositoryName,
+                            version: selectedManifest.digest,
+                        }),
+                    );
 
                 const content: string = this.versionTemplate.render({
                     repositoryName,
@@ -1228,6 +1243,7 @@ export class OciPageController {
                     descriptorCount,
                     childManifests,
                     blobDescriptors,
+                    dependencyDossier,
                     annotations,
                     annotationCount: annotations.length,
                     pullByTag,

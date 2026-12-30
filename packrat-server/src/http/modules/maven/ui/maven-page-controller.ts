@@ -13,6 +13,8 @@ import type {RepositoryIndexEntry, RepositoryIndexView} from "@/http/pages/repos
 import type {MavenCatalog, MavenPackageListing, MavenRepoFileMetadata, MavenRepositoryPackages} from "@/http/modules/maven/ui/maven-catalog";
 import type {AuthController} from "@/http/auth/auth-controller";
 import {MavenVersion, ReleaseBuildVersion} from "@/modules/maven/maven-version";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice} from "@/http/pages/pagination-view";
 import * as provenanceViewModule from "@/http/pages/provenance-view";
@@ -60,12 +62,13 @@ type PackageOverviewDetails = {
 };
 
 // =====================================================================================================================
-// what one release's page shows: the artifact's versions, the one shown, its download sums and its README.
+// what one release's page shows: the artifact's versions, the one shown, its download sums, README, and resolved dependencies.
 type ReleaseDetails = {
     entries: MavenPackageListing[];
     selected: MavenPackageListing;
     counts: PackageVersionDownloads[];
     aboutHtml: string | null;
+    dependencyDossier: DependencyDossierView;
 };
 
 // =====================================================================================================================
@@ -595,6 +598,7 @@ export class MavenPageController {
         listing: MavenPackageListing,
         counts: PackageVersionDownloads[],
         aboutHtml: string | null,
+        dependencyDossier: DependencyDossierView,
     ): MavenPackageView {
         const coordinates: MavenCoordinates = listing.coordinates;
         const countsByVersion: Map<string, PackageVersionDownloads> = new Map(counts.map((entry) => [entry.version, entry]));
@@ -658,8 +662,11 @@ export class MavenPageController {
                 version: item.version ?? "",
                 scope: item.scope ?? "",
             })),
-            dependencyCount: listing.dependencies.length,
+            dependencyCount: dependencyDossier.hasResolvedDependencies
+                ? dependencyDossier.resolvedDependencyCount
+                : listing.dependencies.length,
             hasDependencies: listing.dependencies.length > 0,
+            dependencyDossier,
             files: listing.files.map((file) => ({
                 url: file.url,
                 fileName: file.fileName,
@@ -690,11 +697,18 @@ export class MavenPageController {
         });
         const selected: MavenPackageListing | undefined = entries?.find((entry) => entry.coordinates.version === version);
         if (entries !== null && selected !== undefined) {
+            const mount: Mount = new Mount("maven", repositoryName);
             result = {
                 entries,
                 selected,
                 counts: await this.packageCounts(entityManager, repositoryName, groupId, artifactId),
                 aboutHtml: await this.aboutHtml(entityManager, repositoryName, selected),
+                dependencyDossier: await dependencyViewModule.loadDependencyDossier(entityManager, {
+                    mountPath: mount.path,
+                    format: "maven",
+                    packageName: `${groupId}:${artifactId}`,
+                    version: selected.coordinates.version,
+                }),
             };
         }
         return result;
@@ -716,7 +730,14 @@ export class MavenPageController {
                     (entityManager: EntityManager) => this.packagePage(entityManager, repositoryName, groupId, artifactId, version),
                 );
                 if (page !== null) {
-                    const view: MavenPackageView = this.packageView(repositoryName, page.entries, page.selected, page.counts, page.aboutHtml);
+                    const view: MavenPackageView = this.packageView(
+                        repositoryName,
+                        page.entries,
+                        page.selected,
+                        page.counts,
+                        page.aboutHtml,
+                        page.dependencyDossier,
+                    );
                     view.notice = typeof req.query.notice === "string" ? req.query.notice : null;
                     view.error = typeof req.query.error === "string" ? req.query.error : null;
                     if (this.authorizationPolicy.canViewAdministration(req.auth)) {

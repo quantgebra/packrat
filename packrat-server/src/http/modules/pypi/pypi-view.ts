@@ -3,6 +3,8 @@
 // Templates escape every value; PackageMarkdown renders package READMEs while escaping raw HTML and unsafe URLs.
 
 import type {PublishedVersion} from "@/core/catalog/catalog-reader";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {HtmlPageBreadcrumb, HtmlPageLocation} from "@/http/pages/html-page";
 import {PackageMarkdown} from "@/http/pages/package-markdown";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
@@ -174,7 +176,9 @@ type PypiProjectView = {
     hasWithdrawForms: boolean;
     dependencies: readonly string[];
     dependencyCount: number;
+    dependencyTabCount: number;
     hasDependencies: boolean;
+    dependencyDossier: DependencyDossierView;
     files: PypiFileView[];
     fileCount: number;
     install: string;
@@ -602,6 +606,7 @@ export class PypiView {
         csrfToken: string,
         publishedVersions: Map<string, PublishedVersion>,
         source?: TransactionSource,
+        dependencyDossier: DependencyDossierView = dependencyViewModule.emptyDependencyDossier(),
     ): string {
         const featured: PypiRelease = PypiView.featured(releases);
         const metadata: PypiDistribution["metadata"] = selected.files[0].metadata;
@@ -660,7 +665,11 @@ export class PypiView {
             hasWithdrawForms: withdrawForms.length > 0,
             dependencies: metadata.dependencies,
             dependencyCount: metadata.dependencies.length,
+            dependencyTabCount: dependencyDossier.hasResolvedDependencies
+                ? dependencyDossier.resolvedDependencyCount
+                : metadata.dependencies.length,
             hasDependencies: metadata.dependencies.length > 0,
+            dependencyDossier,
             files: PypiView.fileViews(selected.files, countsByFile),
             fileCount: selected.files.length,
             install: `python -m pip install --index-url ${url.href} '${project.normalizedName}==${selected.version.value}'`,

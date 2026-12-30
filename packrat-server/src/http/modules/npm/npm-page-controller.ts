@@ -3,6 +3,8 @@
 // Everything shown is read from the catalog and the manifest kept for each tarball; nothing is stored for the pages.
 
 import * as express from "express";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
@@ -113,7 +115,9 @@ type NpmPackageView = {
     versions: NpmVersionRowView[];
     dependencyGroups: NpmDependencyGroup[];
     dependencyCount: number;
+    dependencyTabCount: number;
     hasDependencies: boolean;
+    dependencyDossier: DependencyDossierView;
     fileName: string;
     fileUrl: string;
     fileDownloads: string;
@@ -599,9 +603,25 @@ export class NpmPageController {
         name: NpmPackageName,
         wantedVersion: string,
     ): Promise<void> {
-        const read: ReleasesAndDownloads = await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-            (entityManager: EntityManager) => this.packagePage(entityManager, name),
-        );
+        const read: ReleasesAndDownloads & {dependencyDossier: DependencyDossierView} =
+            await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
+                async (entityManager: EntityManager) => {
+                    const page: ReleasesAndDownloads = await this.packagePage(entityManager, name);
+                    const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                        entityManager,
+                        {
+                            mountPath: NpmModule.mount.path,
+                            format: "npm",
+                            packageName: name.fullName,
+                            version: wantedVersion,
+                        },
+                    );
+                    return {
+                        ...page,
+                        dependencyDossier: dossier,
+                    };
+                },
+            );
         const releases: NpmRelease[] = read.releases;
         const newestFirst: NpmRelease[] = releases.slice().reverse();
         const latestVersion: NpmVersion | null = NpmVersion.latest(releases.map((release) => release.version));
@@ -611,7 +631,14 @@ export class NpmPageController {
             res.status(404).send("Package version not found.");
         }
         else {
-            const view: NpmPackageView = this.packageView(req, newestFirst, selected, latest, read.counts);
+            const view: NpmPackageView = this.packageView(
+                req,
+                newestFirst,
+                selected,
+                latest,
+                read.counts,
+                read.dependencyDossier,
+            );
             const content: string = this.packageTemplate.render(view);
             res.type("html").send(
                 this.pageRenderer.page({
@@ -669,6 +696,7 @@ export class NpmPageController {
         selected: NpmRelease,
         latest: NpmRelease,
         counts: PackageVersionDownloads[],
+        dependencyDossier: DependencyDossierView,
     ): NpmPackageView {
         const details: NpmPackageDetails = NpmPackageDetails.from(selected.manifest);
         const versionCounts: PackageVersionDownloads | undefined = counts.find((entry) => entry.version === selected.version.text);
@@ -677,6 +705,9 @@ export class NpmPageController {
         const registry: string = `${requestOrigin.originOf(req)}${NpmModule.mount.path}/`;
         const registryKey: string = selected.packageName.scope !== null ? `@${selected.packageName.scope}:registry` : "registry";
         const dependencyCount: number = details.dependencyGroups.reduce((sum, group) => sum + group.dependencies.length, 0);
+        const dependencyTabCount: number = dependencyDossier.hasResolvedDependencies
+            ? dependencyDossier.resolvedDependencyCount
+            : dependencyCount;
         const provenance: ProvenanceView = provenanceViewModule.formatProvenance(selected.effectiveSource());
         const githubCommit: string | null =
             provenance.commitSha ?? details.gitHead ?? NpmPackageDetails.commitFromVersion(selected.version.text);
@@ -699,7 +730,9 @@ export class NpmPageController {
             versions: NpmPageController.versionRows(newestFirst, selected, latest, counts),
             dependencyGroups: details.dependencyGroups,
             dependencyCount,
+            dependencyTabCount,
             hasDependencies: dependencyCount > 0,
+            dependencyDossier,
             fileName: selected.tarballName,
             fileUrl: `${NpmModule.mount.path}/${selected.packageName.tarballPath(selected.version.text)}`,
             fileDownloads: fileDownloads.toLocaleString("en-US"),

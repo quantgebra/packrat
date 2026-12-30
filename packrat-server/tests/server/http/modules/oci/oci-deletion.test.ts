@@ -33,16 +33,38 @@ type PublishedTestImage = {
 };
 
 // =====================================================================================================================
-// uploads a blob via the single-request POST /v2/<name>/blobs/uploads/?digest=... endpoint.
-async function pushBlob(
+// opens a transaction for staging OCI blobs and manifests.
+async function openTransaction(app: Express, key: string): Promise<string> {
+    const started: request.Response = await request(app)
+        .post("/transactions")
+        .set("Authorization", `Bearer ${key}`)
+        .send({})
+        .expect(201);
+    const result: string = (started.body as {id: string}).id;
+    return result;
+}
+
+// =====================================================================================================================
+// commits an open transaction.
+async function commitTransaction(app: Express, key: string, transactionId: string): Promise<void> {
+    await request(app)
+        .post(`/transactions/${transactionId}/commit`)
+        .set("Authorization", `Bearer ${key}`)
+        .expect(200);
+}
+
+// =====================================================================================================================
+// uploads a blob via the single-request POST /v2/transactions/:id/<name>/blobs/uploads/?digest=... endpoint.
+async function pushBlobInTransaction(
     app: Express,
     key: string,
+    transactionId: string,
     repositoryName: string,
     bytes: Buffer,
 ): Promise<OciDigest> {
     const result: OciDigest = OciDigest.fromBytes(bytes);
     await request(app)
-        .post(`/v2/${repositoryName}/blobs/uploads/`)
+        .post(`/v2/transactions/${transactionId}/${repositoryName}/blobs/uploads/`)
         .query({digest: result.value})
         .auth("token", key)
         .set("Content-Type", "application/octet-stream")
@@ -52,7 +74,7 @@ async function pushBlob(
 }
 
 // =====================================================================================================================
-// publishes a manifest document to /v2/<name>/manifests/<reference> and returns its sha256:... digest.
+// stages and commits a manifest document to <name>:<reference> and returns its sha256:... digest.
 async function pushManifest(
     app: Express,
     key: string,
@@ -60,19 +82,21 @@ async function pushManifest(
     reference: string,
     document: Record<string, unknown>,
 ): Promise<string> {
+    const txnId: string = await openTransaction(app, key);
     const bytes: Buffer = Buffer.from(JSON.stringify(document));
     const result: string = OciDigest.fromBytes(bytes).value;
     await request(app)
-        .put(`/v2/${repositoryName}/manifests/${reference}`)
+        .put(`/v2/transactions/${txnId}/${repositoryName}/manifests/${reference}`)
         .auth("token", key)
         .set("Content-Type", IMAGE_MEDIA_TYPE)
         .send(bytes.toString("utf8"))
         .expect(201);
+    await commitTransaction(app, key, txnId);
     return result;
 }
 
 // =====================================================================================================================
-// pushes a complete test image (config blob, layer blob, and tagged manifest) to repositoryName.
+// pushes a complete test image (config blob, layer blob, and tagged manifest) to repositoryName inside a transaction.
 async function pushImage(
     app: Express,
     key: string,
@@ -80,6 +104,7 @@ async function pushImage(
     tag: string = "latest",
     layerLabel: string = "shared-oci-cas-layer",
 ): Promise<PublishedTestImage> {
+    const txnId: string = await openTransaction(app, key);
     const configBytes: Buffer = Buffer.from(
         JSON.stringify({
             architecture: "amd64",
@@ -87,8 +112,8 @@ async function pushImage(
         }),
     );
     const layerBytes: Buffer = Buffer.from(layerLabel);
-    const configDigest: OciDigest = await pushBlob(app, key, repositoryName, configBytes);
-    const layerDigest: OciDigest = await pushBlob(app, key, repositoryName, layerBytes);
+    const configDigest: OciDigest = await pushBlobInTransaction(app, key, txnId, repositoryName, configBytes);
+    const layerDigest: OciDigest = await pushBlobInTransaction(app, key, txnId, repositoryName, layerBytes);
     const manifestDocument: Record<string, unknown> = {
         schemaVersion: 2,
         mediaType: IMAGE_MEDIA_TYPE,
@@ -106,7 +131,14 @@ async function pushImage(
         ],
     };
     const manifestBytes: Buffer = Buffer.from(JSON.stringify(manifestDocument));
-    const manifestDigest: string = await pushManifest(app, key, repositoryName, tag, manifestDocument);
+    const manifestDigest: string = OciDigest.fromBytes(manifestBytes).value;
+    await request(app)
+        .put(`/v2/transactions/${txnId}/${repositoryName}/manifests/${tag}`)
+        .auth("token", key)
+        .set("Content-Type", IMAGE_MEDIA_TYPE)
+        .send(manifestBytes.toString("utf8"))
+        .expect(201);
+    await commitTransaction(app, key, txnId);
     const result: PublishedTestImage = {
         configBytes,
         configDigest,
@@ -123,23 +155,17 @@ async function pushImage(
 // signs in a browser user with or without administrator rights.
 async function loginBrowser(app: Express, isAdmin: boolean): Promise<ReturnType<typeof request.agent>> {
     const loginName: string = isAdmin ? "oci-delete-admin" : "oci-delete-viewer";
-    const result: ReturnType<typeof request.agent> = await testUtils.loginTestUser(
-        app,
-        {
-            subject: loginName,
-            loginName,
-            isAdmin,
-        },
-    );
+    const result: ReturnType<typeof request.agent> = await testUtils.loginTestUser(app, {
+        subject: loginName,
+        loginName,
+        isAdmin,
+    });
     return result;
 }
 
 // =====================================================================================================================
 // extracts the CSRF token rendered in the OCI repository deletion form.
-async function readCsrfToken(
-    browser: ReturnType<typeof request.agent>,
-    repositoryName: string,
-): Promise<string> {
+async function readCsrfToken(browser: ReturnType<typeof request.agent>, repositoryName: string): Promise<string> {
     const page: request.Response = await browser
         .get(`/oci-ui/repository/${encodeURIComponent(repositoryName)}`)
         .expect(200);
@@ -158,11 +184,12 @@ async function waitForOciPulls(
     let total: number = -1;
     for (let attempt: number = 0; attempt < 40 && total !== expectedCount; attempt += 1) {
         const counts: PackageVersionDownloads[] = await testServer.packRatServer.entityManager.transactional(
-            (entityManager: EntityManager) => testServer.packRatServer.downloadStats.countsForPackage(
-                entityManager,
-                OciModule.mount,
-                repositoryName,
-            ),
+            (entityManager: EntityManager) =>
+                testServer.packRatServer.downloadStats.countsForPackage(
+                    entityManager,
+                    OciModule.mount,
+                    repositoryName,
+                ),
         );
         total = counts.reduce((sum, entry) => sum + entry.downloadCount, 0);
         if (total !== expectedCount) {
@@ -192,9 +219,10 @@ describe("OCI repository soft-deletion", () => {
         await pushManifest(testServer.app, publishKey, "team/app", "v1.0.0", firstImage.manifestDocument);
         await pushImage(testServer.app, publishKey, "other/app", "latest");
 
-        // open an in-progress resumable upload on team/app to verify it is cancelled cleanly on deletion
+        // open an in-progress resumable upload inside an open transaction on team/app to verify it is cancelled on deletion
+        const pendingTxnId: string = await openTransaction(testServer.app, publishKey);
         const pendingUpload: request.Response = await request(testServer.app)
-            .post("/v2/team/app/blobs/uploads/")
+            .post(`/v2/transactions/${pendingTxnId}/team/app/blobs/uploads/`)
             .auth("token", publishKey)
             .expect(202);
         const pendingUploadLocation: string = pendingUpload.headers.location;
@@ -214,7 +242,7 @@ describe("OCI repository soft-deletion", () => {
         const administrator: ReturnType<typeof request.agent> = await loginBrowser(testServer.app, true);
         const adminPage: request.Response = await administrator.get("/oci-ui/repository/team%2Fapp").expect(200);
         expect(adminPage.text).toContain("Delete OCI repository");
-        expect(adminPage.text).toContain("class=\"oci-delete\"");
+        expect(adminPage.text).toContain('class="oci-delete"');
         await administrator.post("/oci-ui/repository/team%2Fapp/delete").type("form").send({}).expect(403);
 
         const csrfToken: string = await readCsrfToken(administrator, "team/app");
@@ -236,10 +264,7 @@ describe("OCI repository soft-deletion", () => {
 
         // team/app is gone from browser pages, /v2 endpoints, and pending uploads
         await administrator.get("/oci-ui/repository/team%2Fapp").expect(404);
-        await request(testServer.app)
-            .get("/v2/team/app/manifests/latest")
-            .auth("token", publishKey)
-            .expect(404);
+        await request(testServer.app).get("/v2/team/app/manifests/latest").auth("token", publishKey).expect(404);
         await request(testServer.app)
             .get(`/v2/team/app/manifests/${firstImage.manifestDigest}`)
             .auth("token", publishKey)
@@ -248,17 +273,11 @@ describe("OCI repository soft-deletion", () => {
             .get(`/v2/team/app/blobs/${firstImage.layerDigest.value}`)
             .auth("token", publishKey)
             .expect(404);
-        await request(testServer.app)
-            .get("/v2/team/app/tags/list")
-            .auth("token", publishKey)
-            .expect(200, {
-                name: "team/app",
-                tags: [],
-            });
-        await request(testServer.app)
-            .get(pendingUploadLocation)
-            .auth("token", publishKey)
-            .expect(404);
+        await request(testServer.app).get("/v2/team/app/tags/list").auth("token", publishKey).expect(200, {
+            name: "team/app",
+            tags: [],
+        });
+        await request(testServer.app).get(pendingUploadLocation).auth("token", publishKey).expect(404);
 
         // database pointer rows for team/app remain marked with deletedAt, while CAS bytes and other/app stay intact
         await testServer.packRatServer.entityManager.transactional(async (entityManager: EntityManager) => {
@@ -346,9 +365,13 @@ describe("OCI repository soft-deletion", () => {
             .set("Authorization", `Bearer ${teamOciKey}`)
             .expect(403, {error: "repository_delete_forbidden"});
 
-        // invalid repository names return 400
+        // invalid repository names (including reserved "transactions") return 400
         await request(testServer.app)
             .delete("/api/oci/repositories/Team/Invalid")
+            .set("Authorization", `Bearer ${allOciKey}`)
+            .expect(400, {error: "invalid_oci_repository_name"});
+        await request(testServer.app)
+            .delete("/api/oci/repositories/transactions/service")
             .set("Authorization", `Bearer ${allOciKey}`)
             .expect(400, {error: "invalid_oci_repository_name"});
         await request(testServer.app)
@@ -382,9 +405,7 @@ describe("OCI repository soft-deletion", () => {
 
         // cookie-authenticated browser admin requires matching Origin header on the JSON API
         const administrator: ReturnType<typeof request.agent> = await loginBrowser(testServer.app, true);
-        await administrator
-            .delete("/api/oci/repositories/other/service")
-            .expect(403, {error: "page_origin_required"});
+        await administrator.delete("/api/oci/repositories/other/service").expect(403, {error: "page_origin_required"});
 
         await administrator
             .delete("/api/oci/repositories/other/service")
@@ -411,20 +432,14 @@ describe("OCI repository soft-deletion", () => {
         await pushImage(testServer.app, ociKey, "team/unpulled", "latest");
 
         // HEAD checks do not record pulls
-        await request(testServer.app)
-            .head("/v2/team/unpulled/manifests/latest")
-            .auth("token", ociKey)
-            .expect(200);
+        await request(testServer.app).head("/v2/team/unpulled/manifests/latest").auth("token", ociKey).expect(200);
         await request(testServer.app)
             .head(`/v2/team/unpulled/blobs/${sharedImage.layerDigest.value}`)
             .auth("token", ociKey)
             .expect(200);
 
         // GET manifest on team/pulled records a pull
-        await request(testServer.app)
-            .get("/v2/team/pulled/manifests/latest")
-            .auth("token", ociKey)
-            .expect(200);
+        await request(testServer.app).get("/v2/team/pulled/manifests/latest").auth("token", ociKey).expect(200);
         await waitForOciPulls(testServer, "team/pulled", 1);
 
         // team/unpulled shares the exact same CAS blobs, has 0 pulls, and can still be deleted
@@ -447,16 +462,11 @@ describe("OCI repository soft-deletion", () => {
             .send({_csrf: csrfToken})
             .expect(303);
         expect(decodeURIComponent(browserRefusal.headers.location)).toContain("recorded pulls");
-        const refusalPage: request.Response = await administrator
-            .get(browserRefusal.headers.location)
-            .expect(200);
+        const refusalPage: request.Response = await administrator.get(browserRefusal.headers.location).expect(200);
         expect(refusalPage.text).toContain("An OCI repository with recorded pulls cannot be deleted.");
 
         // team/pulled remains readable after refusal
-        await request(testServer.app)
-            .get("/v2/team/pulled/manifests/latest")
-            .auth("token", ociKey)
-            .expect(200);
+        await request(testServer.app).get("/v2/team/pulled/manifests/latest").auth("token", ociKey).expect(200);
     });
 
     it("requires re-uploading blobs before republishing to a soft-deleted repository and revives its pointer rows cleanly", async () => {
@@ -474,8 +484,9 @@ describe("OCI repository soft-deletion", () => {
             .expect(200);
 
         // soft-deleted blob pointers cannot be referenced by a new manifest without re-uploading the blobs
+        const prematureTxnId: string = await openTransaction(testServer.app, ociKey);
         const prematurePublish: request.Response = await request(testServer.app)
-            .put("/v2/team/repush/manifests/latest")
+            .put(`/v2/transactions/${prematureTxnId}/team/repush/manifests/latest`)
             .auth("token", ociKey)
             .set("Content-Type", IMAGE_MEDIA_TYPE)
             .send(initialImage.manifestBytes.toString("utf8"))

@@ -3,6 +3,12 @@
 // commit records the catalog rows together with the committed status in that one database transaction.
 import * as z from "zod";
 import {Catalog} from "@/core/catalog/catalog";
+import {ArtifactDependencyEntity, StagedDependencyBundleSchema} from "@/core/dependencies/artifact-dependency-entity";
+import type {
+    ArtifactDependencyOwner,
+    ResolvedDependencyItem,
+    StagedDependencyBundle,
+} from "@/core/dependencies/artifact-dependency-entity";
 import {TransactionError, TransactionFile, Transaction} from "@/core/transactions/transaction";
 import {TransactionEntity} from "@/core/transactions/transaction-entity";
 import type {TransactionEntityInput} from "@/core/transactions/transaction-entity";
@@ -69,6 +75,11 @@ export class TransactionStore {
     // -----------------------------------------------------------------------------------------------------------------
     // a transaction, read from its record and its files'; the Transaction checks the record as it is built.
     private static transaction(transactionEntity: TransactionEntity, files: TransactionFile[]): Transaction {
+        let parsedDependencies: StagedDependencyBundle[] | undefined;
+        if (transactionEntity.dependenciesJson !== null) {
+            const rawDependencies: unknown = JSON.parse(transactionEntity.dependenciesJson);
+            parsedDependencies = z.array(StagedDependencyBundleSchema).parse(rawDependencies);
+        }
         const result: Transaction = new Transaction({
             schema: "packrat.v1.transaction",
             id: transactionEntity.id,
@@ -84,6 +95,9 @@ export class TransactionStore {
                 ...(transactionEntity.buildUrl !== null ? {buildUrl: transactionEntity.buildUrl} : {}),
                 ...(transactionEntity.buildLabel !== null ? {buildLabel: transactionEntity.buildLabel} : {}),
             },
+            ...(parsedDependencies !== undefined && parsedDependencies.length > 0
+                ? {dependencies: parsedDependencies}
+                : {}),
             files,
         });
         return result;
@@ -93,6 +107,10 @@ export class TransactionStore {
     // the saved state of a transaction, in the form it is stored in.
     private static entityInput(transaction: Transaction): TransactionEntityInput {
         const record: ReturnType<Transaction["toJSON"]> = transaction.toJSON();
+        let dependenciesJson: string | null = null;
+        if (record.dependencies !== undefined && record.dependencies.length > 0) {
+            dependenciesJson = JSON.stringify(record.dependencies);
+        }
         const result: TransactionEntityInput = {
             id: record.id,
             ownerId: record.ownerId,
@@ -102,6 +120,7 @@ export class TransactionStore {
             githubRepo: record.source.githubRepo ?? null,
             buildUrl: record.source.buildUrl ?? null,
             buildLabel: record.source.buildLabel ?? null,
+            dependenciesJson,
             createdAt: new Date(record.createdAt),
             expiresAt: new Date(record.expiresAt),
             committedAt: record.committedAt !== undefined ? new Date(record.committedAt) : null,
@@ -212,12 +231,23 @@ export class TransactionStore {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // record what the committed transaction published and its committed state in the caller's transaction, which
-    // stores both together or neither. A commit that loses a race with another one publishing the same package,
-    // version or path is refused as a conflict, here or when the caller's transaction commits.
-    async complete(entityManager: EntityManager, transaction: Transaction, sealedModules: ReadonlySet<string>): Promise<void> {
+    // record what the committed transaction published, its resolved dependencies, and its committed state in the
+    // caller's transaction, which stores all of them together or none of them. A commit that loses a race with another
+    // one publishing the same package, version or path is refused as a conflict, here or when the caller's transaction
+    // commits.
+    async complete(
+        entityManager: EntityManager,
+        transaction: Transaction,
+        sealedModules: ReadonlySet<string>,
+        resolvedDependencies: ReadonlyArray<{owner: ArtifactDependencyOwner; items: ResolvedDependencyItem[]}> = [],
+    ): Promise<void> {
         try {
-            await this.catalog.record(entityManager, transaction, sealedModules);
+            if (transaction.groups().length > 0) {
+                await this.catalog.record(entityManager, transaction, sealedModules);
+            }
+            for (const entry of resolvedDependencies) {
+                await ArtifactDependencyEntity.replaceForArtifact(entityManager, entry.owner, entry.items);
+            }
             await this.save(entityManager, transaction);
         }
         catch (error: unknown) {

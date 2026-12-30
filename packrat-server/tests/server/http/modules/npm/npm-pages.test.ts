@@ -51,6 +51,12 @@ beforeEach(async () => {
             },
         },
     ];
+    const openedTxn: request.Response = await request(server.app)
+        .post("/transactions")
+        .set("Authorization", `Bearer ${token}`)
+        .send({})
+        .expect(201);
+    const txnId: string = (openedTxn.body as {id: string}).id;
     for (const entry of packages) {
         const manifest: npmTestPackage.NpmTestManifest = {
             name: entry.name,
@@ -64,11 +70,15 @@ beforeEach(async () => {
             }),
         );
         await request(server.app)
-            .put(`/npm/main/${entry.name.replace("/", "%2f")}`)
+            .put(`/transactions/${txnId}/npm/main/${entry.name.replace("/", "%2f")}`)
             .set("Authorization", `Bearer ${token}`)
             .send(npmTestPackage.publishDocument(manifest, tarball))
             .expect(200);
     }
+    await request(server.app)
+        .post(`/transactions/${txnId}/commit`)
+        .set("Authorization", `Bearer ${token}`)
+        .expect(200);
 });
 afterAll(async () => {
     await testUtils.testDatabase.close();
@@ -153,10 +163,20 @@ describe("npm pages", () => {
             type: "git",
             url: "git+https://github.com/quantgebra/barnowl.git",
         };
+        const directTxn: request.Response = await request(server.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${token}`)
+            .send({})
+            .expect(201);
+        const directTxnId: string = (directTxn.body as {id: string}).id;
         await request(server.app)
-            .put("/npm/main/@quantgebra%2fbarnowl-direct")
+            .put(`/transactions/${directTxnId}/npm/main/@quantgebra%2fbarnowl-direct`)
             .set("Authorization", `Bearer ${token}`)
             .send(directDoc)
+            .expect(200);
+        await request(server.app)
+            .post(`/transactions/${directTxnId}/commit`)
+            .set("Authorization", `Bearer ${token}`)
             .expect(200);
 
         const directPage: string = (
@@ -185,10 +205,20 @@ describe("npm pages", () => {
                 },
             }),
         );
+        const legacyTxn: request.Response = await request(server.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${token}`)
+            .send({})
+            .expect(201);
+        const legacyTxnId: string = (legacyTxn.body as {id: string}).id;
         await request(server.app)
-            .put("/npm/main/@quantgebra%2fbarnowl-legacy")
+            .put(`/transactions/${legacyTxnId}/npm/main/@quantgebra%2fbarnowl-legacy`)
             .set("Authorization", `Bearer ${token}`)
             .send(npmTestPackage.publishDocument(legacyManifest, legacyTarball))
+            .expect(200);
+        await request(server.app)
+            .post(`/transactions/${legacyTxnId}/commit`)
+            .set("Authorization", `Bearer ${token}`)
             .expect(200);
 
         const legacyPage: string = (

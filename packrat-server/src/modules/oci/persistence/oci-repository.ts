@@ -4,8 +4,12 @@ import * as path from "node:path";
 import * as z from "zod";
 import type {EntityManager} from "@mikro-orm/sql";
 import {BlobStore} from "@/core/storage/blobs/blob-store";
+import {CatalogSequenceEntity} from "@/core/catalog/catalog-sequence-entity";
+import {RepositoryEntity} from "@/core/namespace/repository-entity";
 import {GitHubTraceability} from "@/core/transactions/github-traceability";
-import type {TransactionSource} from "@/core/transactions/transaction";
+import type {Transaction, TransactionFile, TransactionSource} from "@/core/transactions/transaction";
+import type {CommittedArtifactTarget} from "@/core/transactions/transaction-participant";
+import {Mount} from "@/core/namespace/mount";
 import {OciDigest} from "@/modules/oci/oci-digest";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciManifest} from "@/modules/oci/oci-manifest";
@@ -14,6 +18,9 @@ import {OciBlobEntity} from "@/modules/oci/persistence/oci-blob-entity";
 import {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 import {OciTagEntity} from "@/modules/oci/persistence/oci-tag-entity";
 import {OciUploadEntity} from "@/modules/oci/persistence/oci-upload-entity";
+import {TransactionOciBlobEntity} from "@/modules/oci/persistence/transaction-oci-blob-entity";
+import {TransactionOciManifestEntity} from "@/modules/oci/persistence/transaction-oci-manifest-entity";
+import {TransactionOciTagEntity} from "@/modules/oci/persistence/transaction-oci-tag-entity";
 
 // =====================================================================================================================
 // one page of a repository's tags.
@@ -120,10 +127,12 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // check the distribution specification's repository-name grammar before using a name in a route or record.
+    // check the distribution specification's repository-name grammar before using a name in a route or record,
+    // reserving the top-level "transactions" segment for transactional pushes (/v2/transactions/:id/<repo>/...).
     static requireRepositoryName(value: string): string {
-        const isValid: boolean = value.length <= 255 && OciRepository.REPOSITORY_NAME_REGEXP.test(value);
-        if (!isValid) {
+        const isReservedNamespace: boolean = value === "transactions" || value.startsWith("transactions/");
+        const isValidGrammar: boolean = value.length <= 255 && OciRepository.REPOSITORY_NAME_REGEXP.test(value);
+        if (isReservedNamespace || !isValidGrammar) {
             throw new OciError(400, "NAME_INVALID", "The repository name is invalid.", value);
         }
         const result: string = value;
@@ -193,9 +202,13 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // open a durable resumable upload record in the caller's database transaction.
-    beginUpload(entityManager: EntityManager, repositoryName: string): OciUploadEntity {
-        const result: OciUploadEntity = OciUploadEntity.create(entityManager, repositoryName);
+    // open a durable resumable upload record bound to an open publish transaction.
+    beginTransactionUpload(
+        entityManager: EntityManager,
+        transactionId: string,
+        repositoryName: string,
+    ): OciUploadEntity {
+        const result: OciUploadEntity = OciUploadEntity.create(entityManager, repositoryName, transactionId);
         return result;
     }
 
@@ -207,9 +220,19 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // find a live upload, refusing unknown, repository-mismatched and expired ids alike.
-    async upload(entityManager: EntityManager, id: string, repositoryName: string): Promise<OciUploadEntity> {
-        const result: OciUploadEntity | null = await OciUploadEntity.findByIdAndRepository(entityManager, id, repositoryName);
+    // find a live upload inside one open publish transaction, refusing unknown, mismatched, and expired ids alike.
+    async transactionUpload(
+        entityManager: EntityManager,
+        id: string,
+        transactionId: string,
+        repositoryName: string,
+    ): Promise<OciUploadEntity> {
+        const result: OciUploadEntity | null = await OciUploadEntity.findByIdTransactionAndRepository(
+            entityManager,
+            id,
+            transactionId,
+            repositoryName,
+        );
         if (result === null) {
             throw new OciError(404, "BLOB_UPLOAD_UNKNOWN", "The blob upload is unknown.", id);
         }
@@ -244,24 +267,91 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // make a stored blob visible in its repository and close the upload in the caller's transaction.
-    async completeUpload(entityManager: EntityManager, upload: OciUploadEntity, digest: OciDigest): Promise<OciBlobEntity> {
+    // stage a completed blob upload inside its publish transaction and close the upload session.
+    async completeTransactionUpload(
+        entityManager: EntityManager,
+        upload: OciUploadEntity,
+        digest: OciDigest,
+    ): Promise<TransactionOciBlobEntity> {
+        if (upload.transactionId === null) {
+            throw new OciError(400, "BLOB_UPLOAD_INVALID", "Upload session has no transaction.", upload.id);
+        }
         const stats: {size: number} = await fs.stat(this.uploadPath(upload.id));
         if (stats.size !== upload.size) {
             throw new OciError(416, "BLOB_UPLOAD_INVALID", "The upload changed while it was being completed.", upload.id);
         }
-        let result: OciBlobEntity | null = await OciBlobEntity.findAnyByRepositoryAndDigest(
+        const result: TransactionOciBlobEntity = await TransactionOciBlobEntity.stage(
             entityManager,
+            upload.transactionId,
             upload.repositoryName,
             digest.value,
+            upload.size,
         );
-        if (result === null) {
-            result = OciBlobEntity.create(entityManager, upload.repositoryName, digest.value, upload.size);
-        }
-        else if (result.deletedAt !== null) {
-            result.restore(upload.size, new Date());
-        }
         upload.delete(entityManager);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // mount an already-published CAS blob from another OCI repository into an open transaction without re-uploading.
+    async mountTransactionBlob(
+        entityManager: EntityManager,
+        transactionId: string,
+        targetRepositoryName: string,
+        fromRepositoryName: string,
+        digest: OciDigest,
+    ): Promise<TransactionOciBlobEntity | null> {
+        let result: TransactionOciBlobEntity | null = null;
+        const sourceBlob: OciBlobEntity | null = await OciBlobEntity.findByRepositoryAndDigest(
+            entityManager,
+            fromRepositoryName,
+            digest.value,
+        );
+        if (sourceBlob !== null) {
+            result = await TransactionOciBlobEntity.stage(
+                entityManager,
+                transactionId,
+                targetRepositoryName,
+                digest.value,
+                sourceBlob.size,
+            );
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // look up a blob inside an open transaction, seeing both newly staged blobs and blobs already committed in repo.
+    async stagedOrPublishedBlob(
+        entityManager: EntityManager,
+        transactionId: string,
+        repositoryName: string,
+        digest: OciDigest,
+    ): Promise<{digest: string; size: number} | null> {
+        let result: {digest: string; size: number} | null = null;
+        const staged: TransactionOciBlobEntity | null = await TransactionOciBlobEntity.find(
+            entityManager,
+            transactionId,
+            repositoryName,
+            digest.value,
+        );
+        if (staged !== null) {
+            result = {
+                digest: staged.digest,
+                size: staged.size,
+            };
+        }
+        else {
+            const committed: OciBlobEntity | null = await OciBlobEntity.findByRepositoryAndDigest(
+                entityManager,
+                repositoryName,
+                digest.value,
+            );
+            if (committed !== null) {
+                result = {
+                    digest: committed.digest,
+                    size: committed.size,
+                };
+            }
+        }
         return result;
     }
 
@@ -272,70 +362,365 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // store manifest bytes before the database transaction that validates and publishes their references.
+    // store manifest bytes before the database transaction that validates and stages their references.
     async storeManifest(manifest: OciManifest): Promise<void> {
         await this.blobStore.put(manifest.bytes);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // publish a manifest by digest, or atomically create or move its tag after checking every referenced descriptor.
-    async publishManifest(
+    // stage a manifest (and optional tag) inside an open publish transaction after verifying all referenced blobs and
+    // child manifests exist either in the open transaction or already committed in repositoryName.
+    async stageManifest(
         entityManager: EntityManager,
+        transactionId: string,
         repositoryName: string,
         manifest: OciManifest,
         reference: string,
-    ): Promise<OciManifestEntity> {
-        await this.checkManifestReferences(entityManager, repositoryName, manifest);
-        const now: Date = new Date();
-        let result: OciManifestEntity | null = await OciManifestEntity.findAnyByRepositoryAndDigest(
-            entityManager,
-            repositoryName,
-            manifest.digest.value,
-        );
-        if (result === null) {
-            result = OciManifestEntity.create(
-                entityManager,
-                repositoryName,
-                manifest.digest.value,
-                manifest.mediaType,
-                manifest.bytes.length,
-                manifest.artifactType,
-                manifest.subjectDescriptor?.digest.value ?? null,
-                manifest.annotations,
-            );
-        }
-        else if (result.deletedAt !== null) {
-            result.restore(
-                manifest.mediaType,
-                manifest.bytes.length,
-                manifest.artifactType,
-                manifest.subjectDescriptor?.digest.value ?? null,
-                manifest.annotations,
-                now,
-            );
-        }
+    ): Promise<TransactionOciManifestEntity> {
+        await this.checkStagedManifestReferences(entityManager, transactionId, repositoryName, manifest);
         if (OciDigest.isValid(reference)) {
             if (reference !== manifest.digest.value) {
-                throw new OciError(400, "DIGEST_INVALID", "The manifest reference does not match its bytes.", reference);
+                throw new OciError(
+                    400,
+                    "DIGEST_INVALID",
+                    "The manifest reference does not match its bytes.",
+                    reference,
+                );
             }
         }
-        else {
-            if (!OciManifest.isValidTag(reference)) {
-                throw new OciError(400, "TAG_INVALID", "The tag is invalid.", reference);
-            }
-            const tag: OciTagEntity | null = await OciTagEntity.findAnyByRepositoryAndName(
+        else if (!OciManifest.isValidTag(reference)) {
+            throw new OciError(400, "TAG_INVALID", "The tag is invalid.", reference);
+        }
+
+        const result: TransactionOciManifestEntity = await TransactionOciManifestEntity.stage(
+            entityManager,
+            transactionId,
+            repositoryName,
+            manifest.digest.value,
+            manifest.mediaType,
+            manifest.bytes.length,
+            manifest.artifactType,
+            manifest.subjectDescriptor?.digest.value ?? null,
+            manifest.annotations,
+        );
+        if (!OciDigest.isValid(reference)) {
+            await TransactionOciTagEntity.stage(
                 entityManager,
+                transactionId,
+                repositoryName,
+                reference,
+                manifest.digest.value,
+            );
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // resolve an immutable digest or mutable tag within an open transaction, falling back to already-committed records.
+    async stagedOrPublishedManifest(
+        entityManager: EntityManager,
+        transactionId: string,
+        repositoryName: string,
+        reference: string,
+    ): Promise<{digest: string; mediaType: string; size: number} | null> {
+        let result: {digest: string; mediaType: string; size: number} | null = null;
+        if (OciDigest.isValid(reference)) {
+            const staged: TransactionOciManifestEntity | null = await TransactionOciManifestEntity.find(
+                entityManager,
+                transactionId,
                 repositoryName,
                 reference,
             );
-            if (tag === null) {
-                OciTagEntity.create(entityManager, repositoryName, reference, manifest.digest.value);
+            if (staged !== null) {
+                result = {
+                    digest: staged.digest,
+                    mediaType: staged.mediaType,
+                    size: staged.size,
+                };
             }
             else {
-                tag.pointTo(manifest.digest.value, now);
+                const committed: OciManifestEntity | null = await OciManifestEntity.findByRepositoryAndDigest(
+                    entityManager,
+                    repositoryName,
+                    reference,
+                );
+                if (committed !== null) {
+                    result = {
+                        digest: committed.digest,
+                        mediaType: committed.mediaType,
+                        size: committed.size,
+                    };
+                }
+            }
+        }
+        else if (reference.startsWith("sha256:")) {
+            OciDigest.parse(reference);
+        }
+        else if (OciManifest.isValidTag(reference)) {
+            const stagedTag: TransactionOciTagEntity | null = await TransactionOciTagEntity.find(
+                entityManager,
+                transactionId,
+                repositoryName,
+                reference,
+            );
+            if (stagedTag !== null) {
+                result = await this.stagedOrPublishedManifest(
+                    entityManager,
+                    transactionId,
+                    repositoryName,
+                    stagedTag.manifestDigest,
+                );
+            }
+            else {
+                const committed: OciManifestEntity | null = await this.manifest(
+                    entityManager,
+                    repositoryName,
+                    reference,
+                );
+                if (committed !== null) {
+                    result = {
+                        digest: committed.digest,
+                        mediaType: committed.mediaType,
+                        size: committed.size,
+                    };
+                }
             }
         }
         return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // summarize OCI blobs and manifests staged in transactionId as virtual TransactionFile entries for
+    // GET /transactions/:id and commit permission checks.
+    async stagedTransactionFiles(entityManager: EntityManager, transactionId: string): Promise<TransactionFile[]> {
+        const blobs: TransactionOciBlobEntity[] = await TransactionOciBlobEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        const manifests: TransactionOciManifestEntity[] = await TransactionOciManifestEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        const tags: TransactionOciTagEntity[] = await TransactionOciTagEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        const tagsByRepoAndDigest: Map<string, string[]> = new Map();
+        for (const tag of tags) {
+            const key: string = `${tag.repositoryName}\0${tag.manifestDigest}`;
+            const existing: string[] | undefined = tagsByRepoAndDigest.get(key);
+            if (existing === undefined) {
+                tagsByRepoAndDigest.set(key, [tag.name]);
+            }
+            else {
+                existing.push(tag.name);
+            }
+        }
+        const blobFiles: TransactionFile[] = blobs.map((blob) => ({
+            path: `/oci/main/${blob.repositoryName}/blobs/${blob.digest}`,
+            size: blob.size,
+            sha256: OciDigest.parse(blob.digest).hex,
+            package: {
+                name: blob.repositoryName,
+                version: blob.digest,
+            },
+        }));
+        const manifestFiles: TransactionFile[] = manifests.map((manifest) => {
+            const key: string = `${manifest.repositoryName}\0${manifest.digest}`;
+            const pointingTags: string[] = tagsByRepoAndDigest.get(key) ?? [];
+            const primaryVersion: string = pointingTags[0] ?? manifest.digest;
+            const file: TransactionFile = {
+                path: `/oci/main/${manifest.repositoryName}/manifests/${manifest.digest}`,
+                size: manifest.size,
+                sha256: OciDigest.parse(manifest.digest).hex,
+                package: {
+                    name: manifest.repositoryName,
+                    version: primaryVersion,
+                },
+            };
+            return file;
+        });
+        const result: TransactionFile[] = [...blobFiles, ...manifestFiles];
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // atomically promote all staged OCI blobs, manifests (with sealed transaction provenance), and tags into live
+    // repository records when transaction commits.
+    async promoteTransaction(
+        entityManager: EntityManager,
+        transaction: Transaction,
+    ): Promise<CommittedArtifactTarget[]> {
+        const stagedBlobs: TransactionOciBlobEntity[] = await TransactionOciBlobEntity.listByTransaction(
+            entityManager,
+            transaction.id,
+        );
+        const stagedManifests: TransactionOciManifestEntity[] = await TransactionOciManifestEntity.listByTransaction(
+            entityManager,
+            transaction.id,
+        );
+        const stagedTags: TransactionOciTagEntity[] = await TransactionOciTagEntity.listByTransaction(
+            entityManager,
+            transaction.id,
+        );
+
+        const hasAnyStagedOci: boolean =
+            stagedBlobs.length > 0 || stagedManifests.length > 0 || stagedTags.length > 0;
+        const result: CommittedArtifactTarget[] = [];
+
+        if (hasAnyStagedOci) {
+            const ociMount: Mount = new Mount("oci", "main");
+            const mountRepository: RepositoryEntity | null = await RepositoryEntity.findByMount(
+                entityManager,
+                ociMount,
+            );
+            if (mountRepository !== null) {
+                const counter: CatalogSequenceEntity | null = await CatalogSequenceEntity.findForUpdate(
+                    entityManager,
+                    mountRepository.id,
+                );
+                if (counter === null) {
+                    CatalogSequenceEntity.create(entityManager, mountRepository.id);
+                }
+            }
+
+            const now: Date = new Date();
+            for (const stagedBlob of stagedBlobs) {
+                const existingBlob: OciBlobEntity | null = await OciBlobEntity.findAnyByRepositoryAndDigest(
+                    entityManager,
+                    stagedBlob.repositoryName,
+                    stagedBlob.digest,
+                );
+                if (existingBlob === null) {
+                    OciBlobEntity.create(
+                        entityManager,
+                        stagedBlob.repositoryName,
+                        stagedBlob.digest,
+                        stagedBlob.size,
+                    );
+                }
+                else if (existingBlob.deletedAt !== null) {
+                    existingBlob.restore(stagedBlob.size, now);
+                }
+            }
+
+            const hasProvenance: boolean = GitHubTraceability.hasAnyField(transaction.source);
+            const tagsByRepoAndDigest: Map<string, string[]> = new Map();
+            for (const stagedTag of stagedTags) {
+                const key: string = `${stagedTag.repositoryName}\0${stagedTag.manifestDigest}`;
+                const list: string[] | undefined = tagsByRepoAndDigest.get(key);
+                if (list === undefined) {
+                    tagsByRepoAndDigest.set(key, [stagedTag.name]);
+                }
+                else {
+                    list.push(stagedTag.name);
+                }
+            }
+
+            for (const stagedManifest of stagedManifests) {
+                let manifestEntity: OciManifestEntity | null = await OciManifestEntity.findAnyByRepositoryAndDigest(
+                    entityManager,
+                    stagedManifest.repositoryName,
+                    stagedManifest.digest,
+                );
+                let shouldStampProvenance: boolean = false;
+                if (manifestEntity === null) {
+                    manifestEntity = OciManifestEntity.create(
+                        entityManager,
+                        stagedManifest.repositoryName,
+                        stagedManifest.digest,
+                        stagedManifest.mediaType,
+                        stagedManifest.size,
+                        stagedManifest.artifactType,
+                        stagedManifest.subjectDigest,
+                        stagedManifest.annotations(),
+                    );
+                    shouldStampProvenance = true;
+                }
+                else if (manifestEntity.deletedAt !== null) {
+                    manifestEntity.restore(
+                        stagedManifest.mediaType,
+                        stagedManifest.size,
+                        stagedManifest.artifactType,
+                        stagedManifest.subjectDigest,
+                        stagedManifest.annotations(),
+                        now,
+                    );
+                    shouldStampProvenance = true;
+                }
+                else if (!manifestEntity.hasProvenance()) {
+                    shouldStampProvenance = true;
+                }
+
+                if (hasProvenance && shouldStampProvenance) {
+                    manifestEntity.setProvenance(transaction.source);
+                }
+
+                const key: string = `${stagedManifest.repositoryName}\0${stagedManifest.digest}`;
+                const pointingTags: string[] = tagsByRepoAndDigest.get(key) ?? [];
+                result.push({
+                    mountPath: ociMount.path,
+                    format: "oci",
+                    packageName: stagedManifest.repositoryName,
+                    canonicalVersion: stagedManifest.digest,
+                    acceptedVersions: [stagedManifest.digest, ...pointingTags],
+                });
+            }
+
+            for (const stagedTag of stagedTags) {
+                const existingTag: OciTagEntity | null = await OciTagEntity.findAnyByRepositoryAndName(
+                    entityManager,
+                    stagedTag.repositoryName,
+                    stagedTag.name,
+                );
+                if (existingTag === null) {
+                    OciTagEntity.create(
+                        entityManager,
+                        stagedTag.repositoryName,
+                        stagedTag.name,
+                        stagedTag.manifestDigest,
+                    );
+                }
+                else {
+                    existingTag.pointTo(stagedTag.manifestDigest, now);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // discard open upload sessions and staging rows belonging to a cancelled or expired publish transaction.
+    async discardTransaction(entityManager: EntityManager, transactionId: string): Promise<string[]> {
+        const uploads: OciUploadEntity[] = await OciUploadEntity.listByTransaction(entityManager, transactionId);
+        const uploadIds: string[] = [];
+        for (const upload of uploads) {
+            uploadIds.push(upload.id);
+            upload.delete(entityManager);
+        }
+        const stagedTags: TransactionOciTagEntity[] = await TransactionOciTagEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        for (const tag of stagedTags) {
+            tag.delete(entityManager);
+        }
+        const stagedManifests: TransactionOciManifestEntity[] = await TransactionOciManifestEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        for (const manifest of stagedManifests) {
+            manifest.delete(entityManager);
+        }
+        const stagedBlobs: TransactionOciBlobEntity[] = await TransactionOciBlobEntity.listByTransaction(
+            entityManager,
+            transactionId,
+        );
+        for (const blob of stagedBlobs) {
+            blob.delete(entityManager);
+        }
+        return uploadIds;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -630,27 +1015,56 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // verify all config, layer, child and subject descriptors in fixed numbers of queries.
-    private async checkManifestReferences(
+    // verify all config, layer, and child manifest descriptors against the union of content staged in transactionId and
+    // content already published in repositoryName.
+    private async checkStagedManifestReferences(
         entityManager: EntityManager,
+        transactionId: string,
         repositoryName: string,
         manifest: OciManifest,
     ): Promise<void> {
-        const blobs: OciBlobEntity[] = await OciBlobEntity.listByRepositoryAndDigests(
+        const blobDigests: string[] = manifest.blobDescriptors.map((descriptor) => descriptor.digest.value);
+        const committedBlobs: OciBlobEntity[] = await OciBlobEntity.listByRepositoryAndDigests(
             entityManager,
             repositoryName,
-            manifest.blobDescriptors.map((descriptor) => descriptor.digest.value),
+            blobDigests,
         );
-        const blobByDigest: Map<string, OciBlobEntity> = new Map(blobs.map((blob) => [blob.digest, blob]));
+        const stagedBlobs: TransactionOciBlobEntity[] = await TransactionOciBlobEntity.listByDigests(
+            entityManager,
+            transactionId,
+            repositoryName,
+            blobDigests,
+        );
+        const blobByDigest: Map<string, {size: number}> = new Map();
+        for (const blob of committedBlobs) {
+            blobByDigest.set(blob.digest, blob);
+        }
+        for (const blob of stagedBlobs) {
+            blobByDigest.set(blob.digest, blob);
+        }
         for (const descriptor of manifest.blobDescriptors) {
             this.checkDescriptor(descriptor, blobByDigest.get(descriptor.digest.value), "blob");
         }
-        const manifests: OciManifestEntity[] = await OciManifestEntity.listByRepositoryAndDigests(
+
+        const manifestDigests: string[] = manifest.manifestDescriptors.map((descriptor) => descriptor.digest.value);
+        const committedManifests: OciManifestEntity[] = await OciManifestEntity.listByRepositoryAndDigests(
             entityManager,
             repositoryName,
-            manifest.manifestDescriptors.map((descriptor) => descriptor.digest.value),
+            manifestDigests,
         );
-        const manifestByDigest: Map<string, OciManifestEntity> = new Map(manifests.map((item) => [item.digest, item]));
+        const stagedManifests: TransactionOciManifestEntity[] = await TransactionOciManifestEntity.listByDigests(
+            entityManager,
+            transactionId,
+            repositoryName,
+            manifestDigests,
+        );
+        const manifestByDigest: Map<string, {size: number}> = new Map();
+        for (const item of committedManifests) {
+            manifestByDigest.set(item.digest, item);
+        }
+        for (const item of stagedManifests) {
+            manifestByDigest.set(item.digest, item);
+        }
         for (const descriptor of manifest.manifestDescriptors) {
             this.checkDescriptor(descriptor, manifestByDigest.get(descriptor.digest.value), "manifest");
         }

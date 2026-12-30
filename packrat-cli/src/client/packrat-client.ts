@@ -13,17 +13,14 @@ import {
     ApiKeyWhoamiJsonSchema,
     ArtifactsSchema,
     PackagesSchema,
-    ProvenanceReportJsonSchema,
     TransactionJsonSchema,
     UploadJsonSchema,
     VersionsSchema,
 } from "@/client/protocol";
 import type {
     ApiKeyWhoamiJsonType,
-    ProvenanceReportJsonType,
-    ProvenanceSetInput,
     TransactionJsonType,
-    TransactionSourceInput,
+    TransactionMetadataInput,
     UploadJsonType,
 } from "@/client/protocol";
 import type {ArtifactFiles} from "@/artifacts/artifact-files";
@@ -115,9 +112,9 @@ export class PackRatClient {
 
     // -----------------------------------------------------------------------------------------------------------------
     // a transaction opens empty; what it holds is decided by the files written to it. Optional initial build provenance
-    // can be supplied in the opening POST body.
-    async start(initialSource?: TransactionSourceInput): Promise<TransactionJsonType> {
-        const payload: TransactionSourceInput | Record<string, never> = initialSource ?? {};
+    // and dependency metadata can be supplied in the opening POST body.
+    async start(initialMetadata?: TransactionMetadataInput): Promise<TransactionJsonType> {
+        const payload: TransactionMetadataInput | Record<string, never> = initialMetadata ?? {};
         const result: TransactionJsonType = await this.json("POST", "/transactions", TransactionJsonSchema, payload);
         return result;
     }
@@ -146,8 +143,8 @@ export class PackRatClient {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // record where the transaction's files were built from.
-    async updateMetadata(id: string, metadata: TransactionSourceInput): Promise<TransactionJsonType> {
+    // record where the transaction's files were built from and/or their resolved build dependencies.
+    async updateMetadata(id: string, metadata: TransactionMetadataInput): Promise<TransactionJsonType> {
         return this.json("PATCH", `${this.transactionPath(id)}/metadata`, TransactionJsonSchema, metadata);
     }
 
@@ -269,18 +266,6 @@ export class PackRatClient {
         finally {
             await fsp.rm(temporary, {force: true});
         }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // record write-once build provenance on a published catalog package version or OCI manifest.
-    async setProvenance(input: ProvenanceSetInput): Promise<ProvenanceReportJsonType> {
-        const result: ProvenanceReportJsonType = await this.json(
-            "PUT",
-            "/api/provenance",
-            ProvenanceReportJsonSchema,
-            input,
-        );
-        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------

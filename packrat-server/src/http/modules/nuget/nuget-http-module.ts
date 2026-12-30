@@ -127,6 +127,7 @@ export class NugetHttpModule implements HttpModule {
         );
         const result: ModuleRoutes = {
             mountPath: NugetModule.mount.path,
+            preGate: nugetController.transactionRouter(),
             preStatic: nugetPageController.createRouter(),
             main: nugetController.createRouter(),
         };

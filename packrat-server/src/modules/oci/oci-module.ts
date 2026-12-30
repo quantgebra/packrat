@@ -3,7 +3,9 @@ import * as path from "node:path";
 import * as z from "zod";
 import {Mount} from "@/core/namespace/mount";
 import type {PackRatModule, ModuleBootSettings} from "@/core/packrat-module";
+import type {TransactionParticipant} from "@/core/transactions/transaction-participant";
 import type {TransactionPublisher} from "@/core/transactions/transaction-publisher";
+import {OciTransactionParticipant} from "@/modules/oci/oci-transaction-participant";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
 
 // =====================================================================================================================
@@ -35,13 +37,16 @@ export class OciModule implements PackRatModule {
     readonly name: string = "oci";
     // blobs, manifests, tags and resumable uploads.
     readonly ociRepository: OciRepository;
-    // OCI clients use their native upload sessions instead of PackRat's transaction endpoint.
+    // OCI uses content-addressed manifest staging rather than Catalog file paths.
     readonly publishers: TransactionPublisher[];
+    // transactional OCI participant promoting /v2/transactions/:id/<repo>/... staging on commit.
+    readonly participants: TransactionParticipant[];
 
     // -----------------------------------------------------------------------------------------------------------------
     constructor(root: string) {
         this.ociRepository = new OciRepository(root);
         this.publishers = [];
+        this.participants = [new OciTransactionParticipant(this.ociRepository)];
     }
 
     // -----------------------------------------------------------------------------------------------------------------

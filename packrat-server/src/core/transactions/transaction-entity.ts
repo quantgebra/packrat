@@ -14,6 +14,7 @@ export type TransactionEntityInput = {
     githubRepo: string | null;
     buildUrl: string | null;
     buildLabel: string | null;
+    dependenciesJson: string | null;
     createdAt: Date;
     expiresAt: Date;
     committedAt: Date | null;
@@ -23,7 +24,7 @@ export type TransactionEntityInput = {
 // what of a transaction changes after it is opened.
 export type TransactionEntityState = Pick<
     TransactionEntityInput,
-    "status" | "githubCommit" | "githubRepo" | "buildUrl" | "buildLabel" | "committedAt"
+    "status" | "githubCommit" | "githubRepo" | "buildUrl" | "buildLabel" | "dependenciesJson" | "committedAt"
 >;
 
 // =====================================================================================================================
@@ -105,6 +106,8 @@ export class TransactionEntity {
     buildUrl: string | null;
     // optional short display label for the CI build run.
     buildLabel: string | null;
+    // serialized JSON array of StagedDependencyBundle entries attached before commit.
+    dependenciesJson: string | null;
     // when it was opened.
     readonly createdAt: Date;
     // when it expires unless committed.
@@ -122,6 +125,7 @@ export class TransactionEntity {
         this.githubRepo = input.githubRepo;
         this.buildUrl = input.buildUrl;
         this.buildLabel = input.buildLabel;
+        this.dependenciesJson = input.dependenciesJson;
         this.createdAt = input.createdAt;
         this.expiresAt = input.expiresAt;
         this.committedAt = input.committedAt;
@@ -135,6 +139,7 @@ export class TransactionEntity {
         this.githubRepo = state.githubRepo;
         this.buildUrl = state.buildUrl;
         this.buildLabel = state.buildLabel;
+        this.dependenciesJson = state.dependenciesJson;
         this.committedAt = state.committedAt;
     }
 }
@@ -173,6 +178,10 @@ export const TransactionEntitySchema: EntitySchema<TransactionEntity> = new Enti
         },
         buildLabel: {
             type: "string",
+            nullable: true,
+        },
+        dependenciesJson: {
+            type: "text",
             nullable: true,
         },
         createdAt: {

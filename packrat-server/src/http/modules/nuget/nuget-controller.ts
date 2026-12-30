@@ -30,6 +30,8 @@ export class NugetController {
     private readonly nugetContentController: NugetContentController;
     // controller accepting package pushes from authenticated package clients.
     private readonly nugetPushController: NugetPushController;
+    // authentication controller supplying the package-actor guard for transactional routes.
+    private readonly authController: AuthController;
 
     // -----------------------------------------------------------------------------------------------------------------
     // build the discovery, content, and push controllers from the shared NuGet services.
@@ -42,18 +44,30 @@ export class NugetController {
         downloadStats: DownloadStats,
         transactionService: TransactionService,
     ) {
+        this.authController = authController;
         this.nugetDiscoveryController = new NugetDiscoveryController(entityManager, nugetCatalog, nugetRepository, downloadStats);
         this.nugetContentController = new NugetContentController(entityManager, auditService, nugetRepository, nugetCatalog, downloadStats);
         this.nugetPushController = new NugetPushController(entityManager, auditService, transactionService, authController);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // connect the push, discovery, and content URL paths and return the Express router.
+    // connect the canonical read-only discovery, content, and bare-push-refusal URL paths under /nuget/main.
     createRouter(): express.Router {
         const result: express.Router = express.Router();
         result.use("/", this.nugetPushController.createRouter());
         result.use("/v3", this.nugetDiscoveryController.createRouter());
         result.use("/v3-flatcontainer", this.nugetContentController.createRouter());
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // connect the transactional NuGet v3 service index and v2 staging push route under /transactions/:id/nuget/main.
+    transactionRouter(): express.Router {
+        const result: express.Router = express.Router();
+        const requireActor: express.RequestHandler =
+            this.authController.requirePackageActor.bind(this.authController);
+        result.use(this.nugetDiscoveryController.transactionRouter(requireActor));
+        result.use(this.nugetPushController.transactionRouter());
         return result;
     }
 }

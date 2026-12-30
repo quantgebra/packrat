@@ -28,12 +28,16 @@ Every registry request requires a PackRat credential. A personal API key from `/
 an upload key from `/upload-keys`, scoped to `/oci/main`, a path beneath it such as `/oci/main/team`, or every
 repository. Upload keys can also pull.
 
-Docker uses the key as the password; the username is not significant:
+Docker uses the key as the password; the username is not significant. All OCI pushes stage inside an open PackRat
+transaction under the reserved `transactions/<transaction-id>/` prefix (`transactions` cannot be used as the first
+segment of a real OCI repository name), and become visible on `<repository>` when the transaction commits:
 
 ```sh
 docker login localhost:3000 --username token --password '<upload-key>'
-docker tag local/application:latest localhost:3000/team/application:latest
-docker push localhost:3000/team/application:latest
+TXN_ID=$(packrat --server http://localhost:3000 transaction start --github-env)
+docker tag local/application:latest "localhost:3000/transactions/$TXN_ID/team/application:latest"
+docker push "localhost:3000/transactions/$TXN_ID/team/application:latest"
+packrat --server http://localhost:3000 transaction commit "$TXN_ID"
 docker pull localhost:3000/team/application@sha256:<manifest-digest>
 ```
 
@@ -44,10 +48,10 @@ declared sizes. A referrer's subject may name content that is not present locall
 ## Supported routes
 
 - `GET /v2/` checks API access and credentials.
-- `POST /v2/<name>/blobs/uploads/` starts a resumable upload; a `digest` query also accepts a complete body at once.
-- `GET`, `PATCH`, `PUT` and `DELETE /v2/<name>/blobs/uploads/<id>` report, append to, complete and cancel an upload.
-- `HEAD` and `GET /v2/<name>/blobs/<digest>` read blobs; GET accepts one byte range.
-- `PUT`, `HEAD` and `GET /v2/<name>/manifests/<reference>` publish and read manifests by tag or digest.
+- `POST /v2/transactions/<txnId>/<name>/blobs/uploads/` starts a resumable upload inside an open transaction; a `digest` query accepts a monolithic upload, and `?mount=<digest>&from=<repo>` mounts an already-committed blob.
+- `GET`, `PATCH`, `PUT` and `DELETE /v2/transactions/<txnId>/<name>/blobs/uploads/<id>` report, append to, complete and cancel a staged upload.
+- `PUT`, `HEAD` and `GET /v2/transactions/<txnId>/<name>/manifests/<reference>` and `HEAD`/`GET /v2/transactions/<txnId>/<name>/blobs/<digest>` stage and read back manifests and blobs within the open transaction (falling back to already-committed blobs in `<name>`).
+- `HEAD` and `GET /v2/<name>/blobs/<digest>` and `HEAD` and `GET /v2/<name>/manifests/<reference>` read committed blobs and manifests by tag or digest (bare writes to `/v2/<name>/...` return `405 UNSUPPORTED`).
 - `GET /v2/<name>/referrers/<digest>` lists referring manifests, with optional `artifactType` filtering.
 - `GET /v2/<name>/tags/list?n=<count>&last=<tag>` lists tags in lexical order with pagination.
 - `DELETE /api/oci/repositories/<name>` (and `POST /oci-ui/repository/<encoded-name>/delete` for signed-in browser
@@ -61,4 +65,5 @@ are supported. OCI artifact `subject` references are validated and retained.
 
 Per-manifest and per-blob `/v2` deletion (`DELETE /v2/<name>/manifests/<ref>` and `DELETE /v2/<name>/blobs/<digest>`),
 CAS garbage collection, the distribution API `_catalog` endpoint, and upstream proxy caching are not enabled. OCI
-uploads use their native resumable sessions rather than PackRat's generic transaction API.
+uploads stage inside PackRat's shared transaction lifecycle (`/v2/transactions/<txnId>/<name>/...`) and promote
+atomically on `POST /transactions/<txnId>/commit`.

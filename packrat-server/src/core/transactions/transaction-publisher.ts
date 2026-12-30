@@ -1,6 +1,7 @@
 // publishers are what a module adds to the shared upload lifecycle. The service routes each write to the publisher of
 // the module owning the path's mount, and at commit hands each group of files to that same publisher to check before
 // the catalog records them; no module copies files anywhere, so recording them publishes them.
+import type {ResolvedDependencyItem} from "@/core/dependencies/artifact-dependency-entity";
 import type {PackageVersion, Transaction, TransactionGroup, TransactionSource} from "@/core/transactions/transaction";
 import type {TransactionStore} from "@/core/transactions/transaction-store";
 import type {Mount} from "@/core/namespace/mount";
@@ -47,4 +48,13 @@ export interface TransactionPublisher {
     // check one package version's files as a whole, before anything is published, in the caller's transaction, which
     // also stores whatever the module keeps of the files.
     validate(entityManager: EntityManager, transaction: Transaction, group: TransactionGroup, transactionStore: TransactionStore): Promise<void>;
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // extract resolved dependencies embedded natively in staged manifests (such as flattened Maven POMs) when the
+    // caller did not attach an explicit dependency bundle for this group on the transaction.
+    extractDependencies?(
+        transaction: Transaction,
+        group: TransactionGroup,
+        transactionStore: TransactionStore,
+    ): Promise<ResolvedDependencyItem[]>;
 }

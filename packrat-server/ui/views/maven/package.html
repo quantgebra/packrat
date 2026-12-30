@@ -107,8 +107,34 @@
         </div>
     </div>
     <div class="tab-panel tab-dependencies">
+        {{#dependencyDossier.hasResolvedDependencies}}
+        <div class="table-surface">
+            <div class="table-card-header">
+                <h2>Resolved Dependencies ({{dependencyDossier.directResolvedCount}} direct &middot; {{dependencyDossier.transitiveResolvedCount}} transitive)</h2>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr><th>Coordinate</th><th>Version</th><th>Scope</th><th>Relation</th></tr>
+                </thead>
+                <tbody>
+                    {{#dependencyDossier.resolvedDependencies}}
+                    <tr>
+                        <td class="mono-strong">
+                            {{#isInternal}}<a class="pkg-link" href="{{internalUrl}}">{{name}}</a> <span class="badge cyan">PackRat</span>{{/isInternal}}
+                            {{^isInternal}}{{name}}{{/isInternal}}
+                        </td>
+                        <td class="mono-small">{{version}}</td>
+                        <td>{{#scope}}<span class="badge tag">{{scope}}</span>{{/scope}}{{^scope}}<span class="package-muted">&mdash;</span>{{/scope}}</td>
+                        <td><span class="badge {{#isDirect}}success{{/isDirect}}{{^isDirect}}tag{{/isDirect}}">{{relationLabel}}</span></td>
+                    </tr>
+                    {{/dependencyDossier.resolvedDependencies}}
+                </tbody>
+            </table>
+        </div>
+        {{/dependencyDossier.hasResolvedDependencies}}
         {{#hasDependencies}}
         <div class="table-surface">
+            <div class="table-card-header"><h2>Declared POM Dependencies</h2></div>
             <table class="data-table">
                 <thead>
                     <tr><th>Coordinate</th><th>Version</th><th>Scope</th></tr>
@@ -125,7 +151,34 @@
             </table>
         </div>
         {{/hasDependencies}}
+        {{^dependencyDossier.hasResolvedDependencies}}
         {{^hasDependencies}}<p class="package-empty">This release declares no dependencies.</p>{{/hasDependencies}}
+        {{/dependencyDossier.hasResolvedDependencies}}
+        {{#dependencyDossier.hasUsedBy}}
+        <div class="table-surface">
+            <div class="table-card-header"><h2>Used By in PackRat ({{dependencyDossier.usedByCount}})</h2></div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Dependent Artifact</th>
+                        <th>Version</th>
+                        <th>Repository</th>
+                        <th>Relation</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#dependencyDossier.usedBy}}
+                    <tr>
+                        <td class="mono-strong"><a class="pkg-link" href="{{browseUrl}}">{{packageName}}</a></td>
+                        <td class="mono-small"><code>{{displayVersion}}</code></td>
+                        <td><code>{{mountPath}}</code></td>
+                        <td><span class="badge {{#isDirect}}success{{/isDirect}}{{^isDirect}}tag{{/isDirect}}">{{relationLabel}}</span></td>
+                    </tr>
+                    {{/dependencyDossier.usedBy}}
+                </tbody>
+            </table>
+        </div>
+        {{/dependencyDossier.hasUsedBy}}
     </div>
     <div class="tab-panel tab-about">
         <div class="card readme">

@@ -62,14 +62,13 @@ Add `--json` for machine-readable output. Diagnostics go to stderr. `transaction
 | `logout --profile <name>` | Remove a profile's saved key while preserving its server address. |
 | `health` | Check availability, without checking publishing permission. |
 | `whoami` | Verify the active API key and show its owner, read-only ceiling, roles, and publish paths. |
-| `transaction start [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>]` | Open an empty transaction for any mix of Maven, Python and generic files, optionally with initial build provenance. |
-| `transaction status <id>` | Show state, provenance, package versions, files, expiry, and upload URL. |
+| `transaction start [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>] [--dependencies-file <file>]` | Open an empty transaction for any mix of Maven, npm, NuGet, Python, OCI, and generic files, optionally with initial build provenance and resolved dependencies. |
+| `transaction status <id>` | Show state, provenance, dependency bundles, package versions, files, expiry, and upload URL. |
 | `transaction status <id> --field uploadUrl` | Print one field for a shell script. |
 | `transaction upload <id> <files...> --package <name> --version <version> --buildinfo <file>` | Stage one generic package version: its build declaration and files, or files from flat directories. |
-| `transaction commit <id>` | Validate and publish the upload. |
+| `transaction commit <id>` | Validate and publish the upload, sealing provenance and resolved dependencies. |
 | `transaction cancel <id>` | Discard the upload; cannot undo publication. |
-| `transaction update-metadata <id> [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>]` | Record or update the GitHub repository, commit, and CI build URL an open transaction's files were built from. |
-| `provenance set --format <maven\|npm\|nuget\|pypi\|artifacts\|oci> --package <name> --version <ver> [--repository <repo>] [--github-env] ...` | Attach write-once GitHub source, commit, and CI build provenance to an already-published package version or OCI manifest. |
+| `transaction update-metadata <id> [--github-env] [--github-repo <url>] [--github-commit <sha>] [--build-url <url>] [--build-label <label>] [--dependencies-file <file>]` | Record or update the GitHub repository, commit, CI build URL, and/or resolved dependency bundles for an open transaction. |
 | `buildinfo generate <files...> --repo <url> --commit <sha>` | Hash generic files and create `buildinfo.json`. |
 | `packages` | List generic packages. |
 | `versions <package>` | List a generic package's versions. |
@@ -79,7 +78,7 @@ Add `--json` for machine-readable output. Diagnostics go to stderr. `transaction
 | `pypi upload <id> <files...>` | Run Twine for an existing transaction; requires Python with Twine installed. |
 | `pypi withdraw <project> <version> --reason <text>` | Mark a published Python version as discouraged, without deleting its files. |
 
-`status --field` also accepts `id`, `status`, `expiresAt`, `source`, and `files`. `uploadUrl` is the transaction's root; native tools append the repository's path, such as `/maven/releases/` or `/pypi/main/`. Objects and lists print as JSON. Catalog and download commands cover generic packages; Maven and Python keep their own protocols.
+`status --field` also accepts `id`, `status`, `expiresAt`, `source`, `dependencies`, and `files`. `uploadUrl` is the transaction's root; native tools append the repository's path, such as `/maven/releases/`, `/npm/main/`, `/nuget/main/v3/index.json`, or `/pypi/main/` (while OCI tools push to `<oci-host>/transactions/<id>/<oci-repo>:<tag>`). Objects and lists print as JSON. Catalog and download commands cover generic packages; Maven, npm, NuGet, Python, and OCI keep their own protocols.
 
 ## Generic packages and ZIP files
 
@@ -212,7 +211,7 @@ Behavior lives in classes. Wire data shapes remain TypeScript types validated wi
 | `src/client/` | `PackRatClient` owns HTTP, authentication, and reply validation. `protocol.ts` contains exchanged data shapes and schemas. |
 | `src/configuration/` | `CliConfiguration` owns server preferences and saved credentials. |
 | `src/transactions/` | `TransactionCommands` calls each shared lifecycle operation directly. |
-| `src/provenance/` | `ProvenanceCommands` attaches post-publish provenance via `PUT /api/provenance`; `provenance-flags.ts` resolves `--github-env` and provenance flags. |
+| `src/provenance/` | `provenance-flags.ts` resolves `--github-env`, provenance flags, and `--dependencies-file` JSON payloads for transaction commands. |
 | `src/artifacts/` | `ArtifactFiles` selects files; `BuildInfoBuilder` hashes and declares them; `ArtifactCommands` handles generic operations. |
 | `src/maven/` | `MavenSettings` writes the fixed template; `MavenCommands` exposes generation. |
 | `src/pypi/` | `PypiUploader` runs Twine; `PypiCommands` exposes upload and withdrawal. This feature can be removed independently. |

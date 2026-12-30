@@ -91,19 +91,22 @@ The upload URL is `/transactions/<id>/pypi/main/`. Wheels and source archives fo
 
 ## NuGet with dotnet
 
-`dotnet nuget push` discovers the publish endpoint from the NuGet service index and sends the package with the API key. The client needs no transaction of its own; the server runs one for each push:
+`dotnet nuget push` discovers the transactional publish endpoint from `/transactions/<id>/nuget/main/v3/index.json` and stages the `.nupkg` archive into the open transaction (bare pushes to `/nuget/main/api/v2/package` return `405 transaction_required`):
 
 ```bash
 dotnet nuget push bin/Release/Demo.1.0.0.nupkg \
-  --source "$PACKRAT_URL/nuget/main/v3/index.json" \
+  --source "$UPLOAD_URL/nuget/main/v3/index.json" \
   --api-key "$PACKRAT_API_KEY"
+
+curl --fail-with-body -sS --user "token:$PACKRAT_API_KEY" -X POST \
+  "$PACKRAT_URL/transactions/$TRANSACTION_ID/commit"
 ```
 
-The endpoint is `PUT /nuget/main/api/v2/package`. A successful push returns 201 and the package is immediately discoverable and downloadable. Pushing an existing id/version returns 409 `version_exists`; an unreadable package returns 400 `invalid_package`; a missing or wrong key returns 401, and a key not allowed to publish to `/nuget/main` returns 403 `upload_forbidden`. Unlisting and deletion are not supported.
+The staged push endpoint is `PUT /transactions/<id>/nuget/main/api/v2/package`. A successful stage returns 201 and the package becomes discoverable and downloadable once the transaction commits. Pushing an existing id/version returns 409 `version_exists`; an unreadable package returns 400 `invalid_package`; a missing or wrong key returns 401, and a key not allowed to publish to `/nuget/main` returns 403 `upload_forbidden`. Unlisting and deletion are not supported.
 
 ## npm
 
-`npm publish` against the registry at `/npm/main/` runs one transaction per publish, opened, written and committed in the request, like a NuGet push. To publish several packages together, such as the packages of a workspace, open a transaction and use its npm URL as the registry; each publish is then only staged, and one commit publishes them all:
+Bare `npm publish` against `/npm/main/` is rejected with `405 transaction_required`. Open a transaction and use its npm URL (`<uploadUrl>/npm/main/`) as the registry; each publish is staged, and one commit publishes them all:
 
 ```bash
 TRANSACTION=$(curl --fail-with-body -sS -H "Authorization: Bearer $PACKRAT_NPM_TOKEN" -X POST "$PACKRAT_URL/transactions")

@@ -210,62 +210,69 @@ export type NugetRegistrationLocation = {
 };
 
 // =====================================================================================================================
-// build the NuGet discovery document that tells package clients where each API is available.
-export function buildServiceIndex(baseUrl: string): NugetServiceIndex {
+// build the NuGet discovery document that tells package clients where each API is available. Only transactional service
+// indexes advertise a PackagePublish/2.0.0 resource; the canonical /nuget/main feed is read-only.
+export function buildServiceIndex(baseUrl: string, publishUrl?: string): NugetServiceIndex {
+    const readResources: NugetServiceResource[] = [
+        {
+            "@id": `${baseUrl}/v3-flatcontainer/`,
+            "@type": "PackageBaseAddress/3.0.0",
+            comment: "Base URL of package content",
+        },
+        {
+            "@id": `${baseUrl}/v3/query`,
+            "@type": "SearchQueryService",
+            comment: "Search packages by keyword",
+        },
+        {
+            "@id": `${baseUrl}/v3/query`,
+            "@type": "SearchQueryService/3.0.0-beta",
+            comment: "Search packages by keyword",
+        },
+        {
+            "@id": `${baseUrl}/v3/query`,
+            "@type": "SearchQueryService/3.0.0-rc",
+            comment: "Search packages by keyword",
+        },
+        {
+            "@id": `${baseUrl}/v3/registration/`,
+            "@type": "RegistrationsBaseUrl",
+            comment: "Package metadata",
+        },
+        {
+            "@id": `${baseUrl}/v3/registration/`,
+            "@type": "RegistrationsBaseUrl/3.0.0-beta",
+            comment: "Package metadata",
+        },
+        {
+            "@id": `${baseUrl}/v3/registration/`,
+            "@type": "RegistrationsBaseUrl/3.0.0-rc",
+            comment: "Package metadata",
+        },
+        {
+            "@id": `${baseUrl}/v3/autocomplete`,
+            "@type": "SearchAutocompleteService",
+            comment: "Autocomplete package IDs",
+        },
+        {
+            "@id": `${baseUrl}/v3/autocomplete`,
+            "@type": "SearchAutocompleteService/3.0.0-beta",
+            comment: "Autocomplete package IDs",
+        },
+    ];
+    const resources: NugetServiceResource[] = publishUrl !== undefined
+        ? [
+            {
+                "@id": publishUrl,
+                "@type": "PackagePublish/2.0.0",
+                comment: "Stage packages in this transaction",
+            },
+            ...readResources,
+        ]
+        : readResources;
     const result: NugetServiceIndex = {
         version: "3.0.0",
-        resources: [
-            {
-                "@id": `${baseUrl}/api/v2/package`,
-                "@type": "PackagePublish/2.0.0",
-                comment: "Push packages",
-            },
-            {
-                "@id": `${baseUrl}/v3-flatcontainer/`,
-                "@type": "PackageBaseAddress/3.0.0",
-                comment: "Base URL of package content",
-            },
-            {
-                "@id": `${baseUrl}/v3/query`,
-                "@type": "SearchQueryService",
-                comment: "Search packages by keyword",
-            },
-            {
-                "@id": `${baseUrl}/v3/query`,
-                "@type": "SearchQueryService/3.0.0-beta",
-                comment: "Search packages by keyword",
-            },
-            {
-                "@id": `${baseUrl}/v3/query`,
-                "@type": "SearchQueryService/3.0.0-rc",
-                comment: "Search packages by keyword",
-            },
-            {
-                "@id": `${baseUrl}/v3/registration/`,
-                "@type": "RegistrationsBaseUrl",
-                comment: "Package metadata",
-            },
-            {
-                "@id": `${baseUrl}/v3/registration/`,
-                "@type": "RegistrationsBaseUrl/3.0.0-beta",
-                comment: "Package metadata",
-            },
-            {
-                "@id": `${baseUrl}/v3/registration/`,
-                "@type": "RegistrationsBaseUrl/3.0.0-rc",
-                comment: "Package metadata",
-            },
-            {
-                "@id": `${baseUrl}/v3/autocomplete`,
-                "@type": "SearchAutocompleteService",
-                comment: "Autocomplete package IDs",
-            },
-            {
-                "@id": `${baseUrl}/v3/autocomplete`,
-                "@type": "SearchAutocompleteService/3.0.0-beta",
-                comment: "Autocomplete package IDs",
-            },
-        ],
+        resources,
     };
     return result;
 }

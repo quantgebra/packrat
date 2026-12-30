@@ -133,6 +133,7 @@ export class OciHttpModule implements HttpModule {
     createModuleRoutes(runtime: ModuleServices): ModuleRoutes {
         const controller: OciController = new OciController(
             this.ociModule.ociRepository,
+            runtime.transactionService,
             runtime.authController,
             runtime.auditService,
             runtime.downloadStats,

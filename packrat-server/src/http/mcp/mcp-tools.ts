@@ -6,6 +6,11 @@ import * as path from "node:path";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as z from "zod";
 import type {PublishedFile, PublishedVersion} from "@/core/catalog/catalog-reader";
+import * as artifactDependencyModule from "@/core/dependencies/artifact-dependency-entity";
+import type {
+    DependencyEcosystem,
+    StagedDependencyBundle,
+} from "@/core/dependencies/artifact-dependency-entity";
 import {Mount} from "@/core/namespace/mount";
 import type {
     FileDownloadCount,
@@ -15,6 +20,12 @@ import type {
 import {TransactionError} from "@/core/transactions/transaction";
 import type {Transaction, TransactionFile, TransactionSource} from "@/core/transactions/transaction";
 import type {HttpModule, ModuleOverview, ModuleOverviewPackage, ModuleOverviewRepository} from "@/http/http-module";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {
+    DependencyDossierView,
+    DependentArtifactView,
+    ResolvedDependencyView,
+} from "@/http/pages/dependency-view";
 import {ArtifactCatalog} from "@/modules/artifacts/artifact-catalog";
 import type {PackageListing} from "@/modules/artifacts/artifact-catalog";
 import {ArtifactRepository} from "@/modules/artifacts/artifact-repository";
@@ -287,6 +298,8 @@ type PackageVersionDetailReport = {
     source: TransactionSource;
     totalDownloads: number;
     files: VersionFileReport[];
+    resolvedDependencies: ResolvedDependencyView[];
+    usedBy: DependentArtifactView[];
     metadata: VersionMetadataReport;
 };
 
@@ -296,6 +309,7 @@ type LoadedOciVersionRecords = {
     manifestEntity: OciManifestEntity;
     pointingTags: string[];
     totalDownloads: number;
+    dependencyDossier: DependencyDossierView;
 };
 
 // =====================================================================================================================
@@ -308,7 +322,18 @@ type TransactionDetailReport = {
     expiresAt: string;
     committedAt: string | null;
     source: TransactionSource;
+    dependencies: StagedDependencyBundle[];
     files: TransactionFile[];
+};
+
+// =====================================================================================================================
+// response shape of find_dependents.
+type FindDependentsReport = {
+    ecosystem: DependencyEcosystem;
+    packageName: string;
+    version: string | null;
+    totalMatches: number;
+    dependents: DependentArtifactView[];
 };
 
 // supported module names across PackRat.
@@ -394,6 +419,16 @@ const GetTransactionArgumentsSchema = z.strictObject({
     transactionId: TransactionIdUuidSchema,
 });
 type GetTransactionArguments = z.infer<typeof GetTransactionArgumentsSchema>;
+
+// =====================================================================================================================
+// arguments accepted by find_dependents.
+const FindDependentsArgumentsSchema = z.strictObject({
+    ecosystem: z.enum(artifactDependencyModule.DEPENDENCY_ECOSYSTEMS),
+    packageName: NonEmptyTextSchema,
+    version: OptionalQueryTextSchema,
+    limit: OptionalListLimitSchema,
+});
+type FindDependentsArguments = z.infer<typeof FindDependentsArgumentsSchema>;
 
 // =====================================================================================================================
 // the catalog of read-only MCP tools advertised by PackRat's /mcp endpoint.
@@ -519,7 +554,8 @@ export class McpTools {
             name: "get_package_version",
             description:
                 "Inspect one published package version in detail: files, byte sizes, SHA-256 checksums, download "
-                + "counts, GitHub build provenance, and format-specific manifest/dependency metadata.",
+                + "counts, GitHub build provenance, exact resolved build dependencies, reverse dependents (usedBy), "
+                + "and format-specific manifest metadata.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -544,10 +580,45 @@ export class McpTools {
             annotations: READ_ONLY_ANNOTATIONS,
         },
         {
+            name: "find_dependents",
+            description:
+                "Find every published package version and OCI container image in PackRat whose resolved build "
+                + "dependencies include a given package coordinate (optionally pinned to one exact version).",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    ecosystem: {
+                        type: "string",
+                        description: "Dependency ecosystem.",
+                        enum: artifactDependencyModule.DEPENDENCY_ECOSYSTEMS,
+                    },
+                    packageName: {
+                        type: "string",
+                        description:
+                            "Dependency coordinate (for example @quantgebra/workdog-http, pydantic, Newtonsoft.Json, "
+                            + "or org.slf4j:slf4j-api).",
+                    },
+                    version: {
+                        type: "string",
+                        description: "Optional exact dependency version filter; omit to match all versions.",
+                    },
+                    limit: {
+                        type: "integer",
+                        description: "Maximum number of dependents to return (1 to 200, default 50).",
+                        minimum: 1,
+                        maximum: MAXIMUM_LIST_LIMIT_COUNT,
+                    },
+                },
+                required: ["ecosystem", "packageName"],
+                additionalProperties: false,
+            },
+            annotations: READ_ONLY_ANNOTATIONS,
+        },
+        {
             name: "get_transaction",
             description:
                 "Inspect a publish transaction by UUID, returning its status, actor label, timestamps, GitHub source "
-                + "provenance, and staged or committed file entries.",
+                + "provenance, staged resolved dependency bundles, and staged or committed file entries.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -790,6 +861,12 @@ export class McpTools {
                 result = await this.getPackageVersion(
                     requestEntityManager,
                     GetPackageVersionArgumentsSchema.parse(normalizedArguments),
+                );
+            }
+            else if (toolName === "find_dependents") {
+                result = await this.findDependents(
+                    requestEntityManager,
+                    FindDependentsArgumentsSchema.parse(normalizedArguments),
                 );
             }
             else if (toolName === "get_transaction") {
@@ -1575,11 +1652,21 @@ export class McpTools {
                     const digestDownloads: number = reference !== manifestEntity.digest
                         ? (countsByVersion.get(manifestEntity.digest)?.downloadCount ?? 0)
                         : 0;
+                    const dependencyDossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                        entityManager,
+                        {
+                            mountPath: OciModule.mount.path,
+                            format: "oci",
+                            packageName: repositoryName,
+                            version: manifestEntity.digest,
+                        },
+                    );
 
                     innerResult = {
                         manifestEntity,
                         pointingTags,
                         totalDownloads: referenceDownloads + digestDownloads,
+                        dependencyDossier,
                     };
                 }
 
@@ -1624,6 +1711,8 @@ export class McpTools {
                         downloadCount: loaded.totalDownloads,
                     },
                 ],
+                resolvedDependencies: loaded.dependencyDossier.resolvedDependencies,
+                usedBy: loaded.dependencyDossier.usedBy,
                 metadata: {
                     format: "oci",
                     digest: loaded.manifestEntity.digest,
@@ -1683,6 +1772,15 @@ export class McpTools {
                         sha256: file.sha256,
                         downloadCount: McpTools.fileDownloadCountOf(versionDownloads, file.fileName),
                     }));
+                    const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                        entityManager,
+                        {
+                            mountPath: mount.path,
+                            format: "maven",
+                            packageName: coordinateName,
+                            version: release.version,
+                        },
+                    );
 
                     result = {
                         mountPath: mount.path,
@@ -1700,6 +1798,8 @@ export class McpTools {
                         },
                         totalDownloads: versionDownloads?.downloadCount ?? 0,
                         files,
+                        resolvedDependencies: dossier.resolvedDependencies,
+                        usedBy: dossier.usedBy,
                         metadata: {
                             format: "maven",
                             groupId: release.groupId,
@@ -1736,6 +1836,15 @@ export class McpTools {
                         release.version.text,
                     );
                     const tarballFileName: string = release.tarballName;
+                    const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                        entityManager,
+                        {
+                            mountPath: mount.path,
+                            format: "npm",
+                            packageName: parsedName.fullName,
+                            version: release.version.text,
+                        },
+                    );
 
                     result = {
                         mountPath: mount.path,
@@ -1756,6 +1865,8 @@ export class McpTools {
                                 downloadCount: McpTools.fileDownloadCountOf(versionDownloads, tarballFileName),
                             },
                         ],
+                        resolvedDependencies: dossier.resolvedDependencies,
+                        usedBy: dossier.usedBy,
                         metadata: {
                             format: "npm",
                             description: release.manifest.description ?? null,
@@ -1788,6 +1899,15 @@ export class McpTools {
                 const versionDownloads: PackageVersionDownloads | undefined = McpTools.downloadsByVersion(counts).get(
                     pkg.manifest.version,
                 );
+                const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                    entityManager,
+                    {
+                        mountPath: mount.path,
+                        format: "nuget",
+                        packageName: pkg.manifest.id,
+                        version: pkg.manifest.version,
+                    },
+                );
 
                 result = {
                     mountPath: mount.path,
@@ -1808,6 +1928,8 @@ export class McpTools {
                             downloadCount: McpTools.fileDownloadCountOf(versionDownloads, pkg.fileName),
                         },
                     ],
+                    resolvedDependencies: dossier.resolvedDependencies,
+                    usedBy: dossier.usedBy,
                     metadata: {
                         format: "nuget",
                         id: pkg.manifest.id,
@@ -1857,6 +1979,15 @@ export class McpTools {
                     sha256: distribution.sha256,
                     downloadCount: McpTools.fileDownloadCountOf(versionDownloads, distribution.fileName),
                 }));
+                const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                    entityManager,
+                    {
+                        mountPath: mount.path,
+                        format: "pypi",
+                        packageName: project.normalizedName,
+                        version: matchingRelease.version.key,
+                    },
+                );
 
                 result = {
                     mountPath: mount.path,
@@ -1869,6 +2000,8 @@ export class McpTools {
                     source: catalogEntry?.source ?? {},
                     totalDownloads: versionDownloads?.downloadCount ?? 0,
                     files,
+                    resolvedDependencies: dossier.resolvedDependencies,
+                    usedBy: dossier.usedBy,
                     metadata: {
                         format: "pypi",
                         summary: firstFile.metadata.summary || null,
@@ -1933,6 +2066,15 @@ export class McpTools {
                     };
                     return result;
                 });
+                const dossier: DependencyDossierView = await dependencyViewModule.loadDependencyDossier(
+                    entityManager,
+                    {
+                        mountPath: mount.path,
+                        format: "artifacts",
+                        packageName: rawPackageName,
+                        version: publishedVersion.version,
+                    },
+                );
 
                 result = {
                     mountPath: mount.path,
@@ -1945,6 +2087,8 @@ export class McpTools {
                     source: publishedVersion.source,
                     totalDownloads: versionDownloads?.downloadCount ?? 0,
                     files,
+                    resolvedDependencies: dossier.resolvedDependencies,
+                    usedBy: dossier.usedBy,
                     metadata: {
                         format: "artifacts",
                         buildInfo: parsedBuildInfo,
@@ -1957,16 +2101,53 @@ export class McpTools {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // finds published package versions and OCI manifests whose resolved dependencies include args.packageName.
+    private async findDependents(
+        requestEntityManager: EntityManager,
+        args: FindDependentsArguments,
+    ): Promise<McpToolCallResult> {
+        const limit: number = args.limit ?? DEFAULT_LIST_LIMIT_COUNT;
+        const trimmedVersion: string | undefined = args.version !== undefined && args.version !== ""
+            ? args.version
+            : undefined;
+        const dependents: DependentArtifactView[] = await requestEntityManager.transactional(
+            (entityManager: EntityManager) => dependencyViewModule.loadDependentsReport(
+                entityManager,
+                args.ecosystem,
+                args.packageName,
+                trimmedVersion,
+                limit,
+            ),
+        );
+        const report: FindDependentsReport = {
+            ecosystem: args.ecosystem,
+            packageName: args.packageName,
+            version: trimmedVersion ?? null,
+            totalMatches: dependents.length,
+            dependents,
+        };
+        const result: McpToolCallResult = McpTools.jsonResult(report);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // inspects a publish transaction record in one read-only database transaction.
     private async getTransaction(
         requestEntityManager: EntityManager,
         args: GetTransactionArguments,
     ): Promise<McpToolCallResult> {
         const transaction: Transaction = await requestEntityManager.transactional(
-            (entityManager: EntityManager) => this.packRatServer.transactionService.transactionStore.load(
-                entityManager,
-                args.transactionId,
-            ),
+            async (entityManager: EntityManager): Promise<Transaction> => {
+                const loaded: Transaction = await this.packRatServer.transactionService.transactionStore.load(
+                    entityManager,
+                    args.transactionId,
+                );
+                const ociFiles: TransactionFile[] = this.packRatServer.oci !== null
+                    ? await this.packRatServer.oci.ociRepository.stagedTransactionFiles(entityManager, loaded.id)
+                    : [];
+                const combined: Transaction = loaded.withParticipantFiles(ociFiles);
+                return combined;
+            },
         );
         const record: ReturnType<Transaction["toJSON"]> = transaction.toJSON();
         const report: TransactionDetailReport = {
@@ -1977,6 +2158,7 @@ export class McpTools {
             expiresAt: record.expiresAt,
             committedAt: record.committedAt ?? null,
             source: record.source,
+            dependencies: record.dependencies ?? [],
             files: record.files,
         };
         const result: McpToolCallResult = McpTools.jsonResult(report);

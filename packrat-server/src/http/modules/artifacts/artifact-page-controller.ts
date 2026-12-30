@@ -4,6 +4,8 @@
 import * as path from "node:path";
 import * as express from "express";
 import {ArtifactsModule} from "@/modules/artifacts/artifacts-module";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {PageRenderer, PageTemplate} from "@/http/pages/page-renderer";
 import * as paginationViewModule from "@/http/pages/pagination-view";
 import type {PaginatedSlice, PaginationView} from "@/http/pages/pagination-view";
@@ -96,6 +98,7 @@ type SelectedVersionData = {
     files: PublishedFile[];
     buildInfoJson: string | null;
     counts: PackageVersionDownloads[];
+    dependencyDossier: DependencyDossierView;
 };
 
 // =====================================================================================================================
@@ -134,6 +137,7 @@ type ArtifactPackageView = {
     versionCount: number;
     files: ArtifactFileView[];
     fileCount: number;
+    dependencyDossier: DependencyDossierView;
     zipUrl: string;
     buildInfoUrl: string;
     buildInfoPretty: string | null;
@@ -636,6 +640,7 @@ export class ArtifactPageController {
                     versionCount: versions.length,
                     files,
                     fileCount: files.length,
+                    dependencyDossier: selected.dependencyDossier,
                     zipUrl,
                     buildInfoUrl,
                     buildInfoPretty: ArtifactPageController.prettyBuildInfo(selected.buildInfoJson),
@@ -710,6 +715,12 @@ export class ArtifactPageController {
                 files: await this.artifactRepository.listArtifactFiles(entityManager, name, wanted),
                 buildInfoJson: await this.artifactRepository.readBuildInfoJson(entityManager, name, wanted),
                 counts: await this.packageCounts(entityManager, name),
+                dependencyDossier: await dependencyViewModule.loadDependencyDossier(entityManager, {
+                    mountPath: ArtifactsModule.mount.path,
+                    format: "artifacts",
+                    packageName: name,
+                    version: wanted,
+                }),
             };
         }
         return result;

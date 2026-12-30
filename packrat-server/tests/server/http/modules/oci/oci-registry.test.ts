@@ -1,4 +1,5 @@
-// the OCI registry contract, exercised through real HTTP requests, generated credentials and content digests.
+// the OCI registry contract, exercised through real HTTP requests, transactional /v2/transactions/:id/<repo>/...
+// staging, generated credentials, and content digests.
 import request from "supertest";
 import type {Express} from "express";
 import {afterAll, describe, expect, it} from "vitest";
@@ -7,18 +8,40 @@ import {TestServer} from "@/tests/support/test-server";
 import * as testUtils from "@/tests/support/test-utils";
 import * as uploadKeyFixture from "@/tests/support/upload-key-fixture";
 
-// ---------------------------------------------------------------------------------------------------------------------
-// push bytes through a real resumable upload and return their digest.
-async function uploadBlob(
+// =====================================================================================================================
+// open a new transaction using the given API key and return its transaction ID.
+async function openTransaction(app: Express, key: string): Promise<string> {
+    const started: request.Response = await request(app)
+        .post("/transactions")
+        .set("Authorization", `Bearer ${key}`)
+        .send({})
+        .expect(201);
+    const result: string = (started.body as {id: string}).id;
+    return result;
+}
+
+// =====================================================================================================================
+// commit an open transaction using the given API key.
+async function commitTransaction(app: Express, key: string, transactionId: string): Promise<void> {
+    await request(app)
+        .post(`/transactions/${transactionId}/commit`)
+        .set("Authorization", `Bearer ${key}`)
+        .expect(200);
+}
+
+// =====================================================================================================================
+// push bytes through a real resumable upload inside an open transaction and return their digest.
+async function uploadBlobInTransaction(
     app: Express,
     key: string,
+    transactionId: string,
     repositoryName: string,
     bytes: Buffer,
     splitAt: number = Math.floor(bytes.length / 2),
 ): Promise<OciDigest> {
     const digest: OciDigest = OciDigest.fromBytes(bytes);
     const started: request.Response = await request(app)
-        .post(`/v2/${repositoryName}/blobs/uploads/`)
+        .post(`/v2/transactions/${transactionId}/${repositoryName}/blobs/uploads/`)
         .auth("token", key)
         .expect(202);
     const location: string = started.headers.location;
@@ -42,11 +65,12 @@ async function uploadBlob(
     return digest;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// publish manifest bytes with a client-supplied media type and return their digest.
-async function publishManifest(
+// =====================================================================================================================
+// stage manifest bytes into an open transaction with a client-supplied media type and return their digest.
+async function stageManifestInTransaction(
     app: Express,
     key: string,
+    transactionId: string,
     repositoryName: string,
     reference: string,
     document: unknown,
@@ -55,7 +79,7 @@ async function publishManifest(
     const bytes: Buffer = Buffer.from(JSON.stringify(document));
     const digest: string = OciDigest.fromBytes(bytes).value;
     const response: request.Response = await request(app)
-        .put(`/v2/${repositoryName}/manifests/${reference}`)
+        .put(`/v2/transactions/${transactionId}/${repositoryName}/manifests/${reference}`)
         .auth("token", key)
         .set("Content-Type", mediaType)
         .send(bytes.toString("utf8"));
@@ -64,7 +88,31 @@ async function publishManifest(
     return digest;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
+// =====================================================================================================================
+// open a transaction, stage one manifest, commit it, and return the manifest digest.
+async function publishManifest(
+    app: Express,
+    key: string,
+    repositoryName: string,
+    reference: string,
+    document: unknown,
+    mediaType: string,
+): Promise<string> {
+    const txnId: string = await openTransaction(app, key);
+    const digest: string = await stageManifestInTransaction(
+        app,
+        key,
+        txnId,
+        repositoryName,
+        reference,
+        document,
+        mediaType,
+    );
+    await commitTransaction(app, key, txnId);
+    return digest;
+}
+
+// =====================================================================================================================
 // read the protocol error code from an OCI error envelope.
 function errorCode(response: request.Response): string {
     const result: string = response.body.errors[0].code;
@@ -76,28 +124,82 @@ afterAll(async () => {
 });
 
 describe("OCI distribution registry", () => {
-    it("requires authentication and limits writes to the OCI upload-key scope", async () => {
+    it("requires authentication, refuses bare non-transactional writes with 405, reserves transactions/*, and limits writes to the OCI upload-key scope", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
         const personalKey: string = await uploadKeyFixture.createPersonalApiKey(testUtils.testDatabase);
-        const wrongScopeKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase, "npm-only", ["/npm/main"]);
-        const ociKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase, "oci-only", ["/oci/main"]);
+        const wrongScopeKey: string = await uploadKeyFixture.createUploadKey(
+            testUtils.testDatabase,
+            "npm-only",
+            ["/npm/main"],
+        );
+        const ociKey: string = await uploadKeyFixture.createUploadKey(
+            testUtils.testDatabase,
+            "oci-only",
+            ["/oci/main"],
+        );
 
         await request(testServer.app).get("/v2/").expect(401).expect("WWW-Authenticate", /Basic/);
         await request(testServer.app).get("/v2/").auth("token", personalKey).expect(200, {});
-        const denied: request.Response = await request(testServer.app)
+
+        // bare pushes directly to /v2/<repo>/... are refused with 405 UNSUPPORTED
+        const bareUpload: request.Response = await request(testServer.app)
             .post("/v2/team/app/blobs/uploads/")
+            .auth("token", ociKey)
+            .expect(405);
+        expect(errorCode(bareUpload)).toBe("UNSUPPORTED");
+        const bareManifest: request.Response = await request(testServer.app)
+            .put("/v2/team/app/manifests/latest")
+            .auth("token", ociKey)
+            .set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+            .send("{}")
+            .expect(405);
+        expect(errorCode(bareManifest)).toBe("UNSUPPORTED");
+
+        // "transactions" is a reserved top-level OCI namespace segment and cannot be used as a real repository name
+        const reservedRead: request.Response = await request(testServer.app)
+            .get("/v2/transactions/tags/list")
+            .auth("token", ociKey)
+            .expect(400);
+        expect(errorCode(reservedRead)).toBe("NAME_INVALID");
+
+        const personalTxnId: string = await openTransaction(testServer.app, personalKey);
+        const denied: request.Response = await request(testServer.app)
+            .post(`/v2/transactions/${personalTxnId}/team/app/blobs/uploads/`)
             .auth("token", personalKey)
             .expect(403);
         expect(errorCode(denied)).toBe("DENIED");
-        await request(testServer.app).post("/v2/team/app/blobs/uploads/").auth("token", wrongScopeKey).expect(403);
+
+        const wrongScopeTxnId: string = await openTransaction(testServer.app, wrongScopeKey);
+        await request(testServer.app)
+            .post(`/v2/transactions/${wrongScopeTxnId}/team/app/blobs/uploads/`)
+            .auth("token", wrongScopeKey)
+            .expect(403);
+
+        const ociTxnId: string = await openTransaction(testServer.app, ociKey);
+
+        // non-owners cannot stage into another key's OCI transaction
+        const nonOwner: request.Response = await request(testServer.app)
+            .post(`/v2/transactions/${ociTxnId}/team/app/blobs/uploads/`)
+            .auth("token", wrongScopeKey)
+            .expect(403);
+        expect(errorCode(nonOwner)).toBe("DENIED");
+
+        // reserved "transactions" first segment inside a transaction repo name is also rejected with 400 NAME_INVALID
+        const reservedStage: request.Response = await request(testServer.app)
+            .post(`/v2/transactions/${ociTxnId}/transactions/app/blobs/uploads/`)
+            .auth("token", ociKey)
+            .expect(400);
+        expect(errorCode(reservedStage)).toBe("NAME_INVALID");
 
         const started: request.Response = await request(testServer.app)
-            .post("/v2/team/app/blobs/uploads/")
+            .post(`/v2/transactions/${ociTxnId}/team/app/blobs/uploads/`)
             .auth("token", ociKey)
             .expect(202)
             .expect("Docker-Distribution-API-Version", "registry/2.0");
         const location: string = started.headers.location;
-        expect(location).toMatch(/^\/v2\/team\/app\/blobs\/uploads\/[0-9a-f-]{36}$/);
+        expect(location).toMatch(
+            new RegExp(`^/v2/transactions/${ociTxnId}/team/app/blobs/uploads/[0-9a-f-]{36}$`),
+        );
         expect(started.headers["docker-upload-uuid"]).toBe(location.split("/").pop());
         await request(testServer.app).get(location).auth("token", ociKey).expect(204).expect("Range", "0-0");
         await request(testServer.app).delete(location).auth("token", ociKey).expect(204);
@@ -105,13 +207,14 @@ describe("OCI distribution registry", () => {
         expect(errorCode(cancelled)).toBe("BLOB_UPLOAD_UNKNOWN");
     });
 
-    it("resumes blob uploads, checks offsets and digests, and serves byte ranges", async () => {
+    it("resumes blob uploads, serves intra-transaction reads while keeping canonical /v2 invisible until commit, and discards on cancel", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
         const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const txnId: string = await openTransaction(testServer.app, key);
         const bytes: Buffer = Buffer.from("oci-layer-content");
         const digest: OciDigest = OciDigest.fromBytes(bytes);
         const started: request.Response = await request(testServer.app)
-            .post("/v2/team/app/blobs/uploads/")
+            .post(`/v2/transactions/${txnId}/team/app/blobs/uploads/`)
             .auth("token", key)
             .expect(202);
         const location: string = started.headers.location;
@@ -145,9 +248,27 @@ describe("OCI distribution registry", () => {
             .auth("token", key)
             .set("Content-Type", "application/octet-stream")
             .expect(201)
-            .expect("Location", `/v2/team/app/blobs/${digest.value}`)
+            .expect("Location", `/v2/transactions/${txnId}/team/app/blobs/${digest.value}`)
             .expect("Docker-Content-Digest", digest.value);
         await request(testServer.app).get(location).auth("token", key).expect(404);
+
+        // readable inside the open transaction, but NOT yet visible on canonical /v2/team/app
+        await request(testServer.app)
+            .head(`/v2/transactions/${txnId}/team/app/blobs/${digest.value}`)
+            .auth("token", key)
+            .expect(200)
+            .expect("Content-Length", String(bytes.length));
+        await request(testServer.app)
+            .get(`/v2/transactions/${txnId}/team/app/blobs/${digest.value}`)
+            .auth("token", key)
+            .expect(200)
+            .expect(bytes);
+        await request(testServer.app)
+            .get(`/v2/team/app/blobs/${digest.value}`)
+            .auth("token", key)
+            .expect(404);
+
+        await commitTransaction(testServer.app, key, txnId);
 
         await request(testServer.app)
             .get(`/v2/team/app/blobs/${digest.value}`)
@@ -181,25 +302,82 @@ describe("OCI distribution registry", () => {
             .expect(404);
         expect(errorCode(unknown)).toBe("BLOB_UNKNOWN");
 
+        // second transaction can mount the already-committed blob cross-repo and deduplicate existing blobs, and
+        // cancelling discards staged manifests/tags without affecting canonical /v2
+        const cancelTxnId: string = await openTransaction(testServer.app, key);
         await request(testServer.app)
-            .post("/v2/team/app/blobs/uploads/")
-            .query({digest: digest.value})
+            .head(`/v2/transactions/${cancelTxnId}/team/app/blobs/${digest.value}`)
             .auth("token", key)
-            .set("Content-Type", "application/octet-stream")
-            .send(bytes)
-            .expect(201);
+            .expect(200);
+        await request(testServer.app)
+            .post(`/v2/transactions/${cancelTxnId}/team/mounted/blobs/uploads/`)
+            .query({mount: digest.value, from: "team/app"})
+            .auth("token", key)
+            .expect(201)
+            .expect("Location", `/v2/transactions/${cancelTxnId}/team/mounted/blobs/${digest.value}`);
+        const stagedManifestDoc: unknown = {
+            schemaVersion: 2,
+            mediaType: "application/vnd.oci.image.manifest.v1+json",
+            layers: [
+                {
+                    mediaType: "application/vnd.oci.image.layer.v1.tar",
+                    digest: digest.value,
+                    size: bytes.length,
+                },
+            ],
+        };
+        await stageManifestInTransaction(
+            testServer.app,
+            key,
+            cancelTxnId,
+            "team/mounted",
+            "discarded-tag",
+            stagedManifestDoc,
+            "application/vnd.oci.image.manifest.v1+json",
+        );
+        await request(testServer.app)
+            .get(`/v2/transactions/${cancelTxnId}/team/mounted/manifests/discarded-tag`)
+            .auth("token", key)
+            .expect(200);
+        await request(testServer.app)
+            .post(`/transactions/${cancelTxnId}/cancel`)
+            .set("Authorization", `Bearer ${key}`)
+            .expect(200);
+        await request(testServer.app)
+            .get("/v2/team/mounted/manifests/discarded-tag")
+            .auth("token", key)
+            .expect(404);
     });
 
-    it("publishes manifests, multi-architecture indexes and mutable tags with checked references", async () => {
+    it("publishes manifests, multi-architecture indexes and mutable tags with checked references across transactions", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
         const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
         const repositoryName: string = "team/application";
+        const firstTxnId: string = await openTransaction(testServer.app, key);
         const layer: Buffer = Buffer.from("shared-layer");
-        const layerDigest: OciDigest = await uploadBlob(testServer.app, key, repositoryName, layer);
+        const layerDigest: OciDigest = await uploadBlobInTransaction(
+            testServer.app,
+            key,
+            firstTxnId,
+            repositoryName,
+            layer,
+        );
         const firstConfig: Buffer = Buffer.from(JSON.stringify({architecture: "amd64", os: "linux"}));
         const secondConfig: Buffer = Buffer.from(JSON.stringify({architecture: "arm64", os: "linux"}));
-        const firstConfigDigest: OciDigest = await uploadBlob(testServer.app, key, repositoryName, firstConfig);
-        const secondConfigDigest: OciDigest = await uploadBlob(testServer.app, key, repositoryName, secondConfig);
+        const firstConfigDigest: OciDigest = await uploadBlobInTransaction(
+            testServer.app,
+            key,
+            firstTxnId,
+            repositoryName,
+            firstConfig,
+        );
+        const secondConfigDigest: OciDigest = await uploadBlobInTransaction(
+            testServer.app,
+            key,
+            firstTxnId,
+            repositoryName,
+            secondConfig,
+        );
         const imageMediaType: string = "application/vnd.oci.image.manifest.v1+json";
         const firstManifest: unknown = {
             schemaVersion: 2,
@@ -233,7 +411,17 @@ describe("OCI distribution registry", () => {
                 },
             ],
         };
-        const firstDigest: string = await publishManifest(testServer.app, key, repositoryName, "latest", firstManifest, imageMediaType);
+        const firstDigest: string = await stageManifestInTransaction(
+            testServer.app,
+            key,
+            firstTxnId,
+            repositoryName,
+            "latest",
+            firstManifest,
+            imageMediaType,
+        );
+        await commitTransaction(testServer.app, key, firstTxnId);
+
         const firstBytes: Buffer = Buffer.from(JSON.stringify(firstManifest));
         const firstResponse: request.Response = await request(testServer.app)
             .get(`/v2/${repositoryName}/manifests/latest`)
@@ -248,18 +436,19 @@ describe("OCI distribution registry", () => {
             .expect(200)
             .expect("Content-Length", String(firstBytes.length));
 
-        const secondDigest: string = await publishManifest(testServer.app, key, repositoryName, "latest", secondManifest, imageMediaType);
+        // second transaction moves mutable "latest" tag, stages a multi-arch index referencing both committed and
+        // newly-staged manifests, and stages an OCI referrer signature
+        const secondTxnId: string = await openTransaction(testServer.app, key);
+        const secondDigest: string = await stageManifestInTransaction(
+            testServer.app,
+            key,
+            secondTxnId,
+            repositoryName,
+            "latest",
+            secondManifest,
+            imageMediaType,
+        );
         const secondBytes: Buffer = Buffer.from(JSON.stringify(secondManifest));
-        const movedResponse: request.Response = await request(testServer.app)
-            .get(`/v2/${repositoryName}/manifests/latest`)
-            .auth("token", key)
-            .expect(200);
-        expect(movedResponse.body).toEqual(secondManifest);
-        const immutableResponse: request.Response = await request(testServer.app)
-            .get(`/v2/${repositoryName}/manifests/${firstDigest}`)
-            .auth("token", key)
-            .expect(200);
-        expect(immutableResponse.body).toEqual(firstManifest);
 
         const indexMediaType: string = "application/vnd.oci.image.index.v1+json";
         const index: unknown = {
@@ -280,12 +469,15 @@ describe("OCI distribution registry", () => {
                 },
             ],
         };
-        await publishManifest(testServer.app, key, repositoryName, "multi", index, indexMediaType);
-        const indexResponse: request.Response = await request(testServer.app)
-            .get(`/v2/${repositoryName}/manifests/multi`)
-            .auth("token", key)
-            .expect(200);
-        expect(indexResponse.body).toEqual(index);
+        await stageManifestInTransaction(
+            testServer.app,
+            key,
+            secondTxnId,
+            repositoryName,
+            "multi",
+            index,
+            indexMediaType,
+        );
 
         const signature: unknown = {
             schemaVersion: 2,
@@ -303,14 +495,80 @@ describe("OCI distribution registry", () => {
                 size: firstBytes.length,
             },
         };
-        const signatureDigest: string = await publishManifest(
+        const signatureDigest: string = await stageManifestInTransaction(
             testServer.app,
             key,
+            secondTxnId,
             repositoryName,
             "signature",
             signature,
             imageMediaType,
         );
+
+        // validation errors inside the open transaction leave it open so it can still commit cleanly
+        const unknownLayer: unknown = {
+            schemaVersion: 2,
+            mediaType: imageMediaType,
+            layers: [
+                {
+                    mediaType: "application/vnd.oci.image.layer.v1.tar",
+                    digest: `sha256:${"2".repeat(64)}`,
+                    size: 1,
+                },
+            ],
+        };
+        const missing: request.Response = await request(testServer.app)
+            .put(`/v2/transactions/${secondTxnId}/${repositoryName}/manifests/broken`)
+            .auth("token", key)
+            .set("Content-Type", imageMediaType)
+            .send(JSON.stringify(unknownLayer))
+            .expect(400);
+        expect(errorCode(missing)).toBe("MANIFEST_BLOB_UNKNOWN");
+        const wrongSize: request.Response = await request(testServer.app)
+            .put(`/v2/transactions/${secondTxnId}/${repositoryName}/manifests/broken`)
+            .auth("token", key)
+            .set("Content-Type", imageMediaType)
+            .send(
+                JSON.stringify({
+                    schemaVersion: 2,
+                    layers: [{mediaType: "application/octet-stream", digest: layerDigest.value, size: layer.length + 1}],
+                }),
+            )
+            .expect(400);
+        expect(errorCode(wrongSize)).toBe("MANIFEST_INVALID");
+        await request(testServer.app)
+            .put(`/v2/transactions/${secondTxnId}/${repositoryName}/manifests/broken`)
+            .auth("token", key)
+            .set("Content-Type", imageMediaType)
+            .send("not-json")
+            .expect(400);
+        const mismatch: request.Response = await request(testServer.app)
+            .put(`/v2/transactions/${secondTxnId}/${repositoryName}/manifests/sha256:${"0".repeat(64)}`)
+            .auth("token", key)
+            .set("Content-Type", imageMediaType)
+            .send(firstBytes.toString("utf8"))
+            .expect(400);
+        expect(errorCode(mismatch)).toBe("DIGEST_INVALID");
+
+        await commitTransaction(testServer.app, key, secondTxnId);
+
+        const movedResponse: request.Response = await request(testServer.app)
+            .get(`/v2/${repositoryName}/manifests/latest`)
+            .auth("token", key)
+            .expect(200);
+        expect(movedResponse.body).toEqual(secondManifest);
+        const immutableResponse: request.Response = await request(testServer.app)
+            .get(`/v2/${repositoryName}/manifests/${firstDigest}`)
+            .auth("token", key)
+            .expect(200);
+        expect(immutableResponse.body).toEqual(firstManifest);
+
+        const indexResponse: request.Response = await request(testServer.app)
+            .get(`/v2/${repositoryName}/manifests/multi`)
+            .auth("token", key)
+            .expect(200);
+        expect(indexResponse.body).toEqual(index);
+
         const referrers: request.Response = await request(testServer.app)
             .get(`/v2/${repositoryName}/referrers/${firstDigest}`)
             .auth("token", key)
@@ -356,56 +614,17 @@ describe("OCI distribution registry", () => {
             .query({n: 1, last: "latest"})
             .auth("token", key)
             .expect(200, {name: repositoryName, tags: ["multi"]});
-
-        const unknownLayer: unknown = {
-            schemaVersion: 2,
-            mediaType: imageMediaType,
-            layers: [
-                {
-                    mediaType: "application/vnd.oci.image.layer.v1.tar",
-                    digest: `sha256:${"2".repeat(64)}`,
-                    size: 1,
-                },
-            ],
-        };
-        const missing: request.Response = await request(testServer.app)
-            .put(`/v2/${repositoryName}/manifests/broken`)
-            .auth("token", key)
-            .set("Content-Type", imageMediaType)
-            .send(JSON.stringify(unknownLayer))
-            .expect(400);
-        expect(errorCode(missing)).toBe("MANIFEST_BLOB_UNKNOWN");
-        const wrongSize: request.Response = await request(testServer.app)
-            .put(`/v2/${repositoryName}/manifests/broken`)
-            .auth("token", key)
-            .set("Content-Type", imageMediaType)
-            .send(JSON.stringify({
-                schemaVersion: 2,
-                layers: [{mediaType: "application/octet-stream", digest: layerDigest.value, size: layer.length + 1}],
-            }))
-            .expect(400);
-        expect(errorCode(wrongSize)).toBe("MANIFEST_INVALID");
-        await request(testServer.app)
-            .put(`/v2/${repositoryName}/manifests/broken`)
-            .auth("token", key)
-            .set("Content-Type", imageMediaType)
-            .send("not-json")
-            .expect(400);
-        const mismatch: request.Response = await request(testServer.app)
-            .put(`/v2/${repositoryName}/manifests/sha256:${"0".repeat(64)}`)
-            .auth("token", key)
-            .set("Content-Type", imageMediaType)
-            .send(firstBytes.toString("utf8"))
-            .expect(400);
-        expect(errorCode(mismatch)).toBe("DIGEST_INVALID");
     });
 
     it("lists OCI content in the browser and shows tag and manifest pull instructions", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
         const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
-        const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(testServer.app, {
-            loginName: "oci-browser",
-        });
+        const browser: Awaited<ReturnType<typeof testUtils.loginTestUser>> = await testUtils.loginTestUser(
+            testServer.app,
+            {
+                loginName: "oci-browser",
+            },
+        );
         await request(testServer.app).get("/oci-ui").expect(303).expect("Location", /\/auth\/login/);
         const empty: request.Response = await browser.get("/oci-ui").expect(200);
         expect(empty.text).toContain("No OCI repositories found");
@@ -423,8 +642,17 @@ describe("OCI distribution registry", () => {
             },
             layers: [],
         };
-        const digest: string = await publishManifest(testServer.app, key, repositoryName, "stable", manifest, mediaType);
-        await publishManifest(testServer.app, key, repositoryName, "latest", manifest, mediaType);
+        const txnId: string = await openTransaction(testServer.app, key);
+        const digest: string = await stageManifestInTransaction(
+            testServer.app,
+            key,
+            txnId,
+            repositoryName,
+            "stable",
+            manifest,
+            mediaType,
+        );
+        await stageManifestInTransaction(testServer.app, key, txnId, repositoryName, "latest", manifest, mediaType);
         const untaggedManifest: unknown = {
             schemaVersion: 2,
             mediaType,
@@ -432,7 +660,16 @@ describe("OCI distribution registry", () => {
         };
         const untaggedBytes: Buffer = Buffer.from(JSON.stringify(untaggedManifest));
         const untaggedDigest: OciDigest = OciDigest.fromBytes(untaggedBytes);
-        await publishManifest(testServer.app, key, "untagged", untaggedDigest.value, untaggedManifest, mediaType);
+        await stageManifestInTransaction(
+            testServer.app,
+            key,
+            txnId,
+            "untagged",
+            untaggedDigest.value,
+            untaggedManifest,
+            mediaType,
+        );
+        await commitTransaction(testServer.app, key, txnId);
 
         const index: request.Response = await browser.get("/oci-ui").expect(200);
         expect(index.text).toContain("team/application");
@@ -446,12 +683,16 @@ describe("OCI distribution registry", () => {
         expect(search.text).not.toContain("No OCI repositories found");
         const noMatch: request.Response = await browser.get("/oci-ui").query({q: "missing"}).expect(200);
         expect(noMatch.text).toContain("No OCI repositories found");
-        await browser.get("/oci-ui/repositories").expect(200).expect((response) => {
-            expect(response.text).toContain("OCI repositories");
-            expect(response.text).toContain('href="/oci-ui"');
-        });
+        await browser
+            .get("/oci-ui/repositories")
+            .expect(200)
+            .expect((response) => {
+                expect(response.text).toContain("OCI repositories");
+                expect(response.text).toContain('href="/oci-ui"');
+            });
 
-        const page: request.Response = await browser.get("/oci-ui/repository/team%2Fapplication")
+        const page: request.Response = await browser
+            .get("/oci-ui/repository/team%2Fapplication")
             .query({reference: "stable"})
             .expect(200);
         expect(page.text).toContain("Example &lt;image&gt;");
@@ -461,7 +702,8 @@ describe("OCI distribution registry", () => {
         expect(page.text).toContain('<span class="rail-label">Tags</span><span class="kv-val mono-small">2</span>');
         expect(page.text).toContain('<span class="rail-label">Manifests</span><span class="kv-val mono-small">1</span>');
         expect(page.headers["cache-control"]).toBe("private, no-store");
-        await browser.get("/oci-ui/repository/team%2Fapplication")
+        await browser
+            .get("/oci-ui/repository/team%2Fapplication")
             .query({reference: digest})
             .expect(200)
             .expect((response) => {
@@ -509,36 +751,57 @@ describe("OCI distribution registry", () => {
             annotations: {"org.opencontainers.image.revision": "96a97eb"},
             layers: [],
         };
-        const newerDigest: string = await publishManifest(
+        const newerTxnId: string = await openTransaction(testServer.app, key);
+        const newerDigest: string = await stageManifestInTransaction(
             testServer.app,
             key,
+            newerTxnId,
             "bearpond",
             "0.1.0-69-96a97eb",
             newerManifest,
             mediaType,
         );
-        await publishManifest(testServer.app, key, "bearpond", "main", newerManifest, mediaType);
-        await publishManifest(testServer.app, key, "bearpond", "latest", newerManifest, mediaType);
-        await publishManifest(testServer.app, key, "bearpond", "sha-96a97eb", newerManifest, mediaType);
+        await stageManifestInTransaction(testServer.app, key, newerTxnId, "bearpond", "main", newerManifest, mediaType);
+        await stageManifestInTransaction(
+            testServer.app,
+            key,
+            newerTxnId,
+            "bearpond",
+            "latest",
+            newerManifest,
+            mediaType,
+        );
+        await stageManifestInTransaction(
+            testServer.app,
+            key,
+            newerTxnId,
+            "bearpond",
+            "sha-96a97eb",
+            newerManifest,
+            mediaType,
+        );
+        await commitTransaction(testServer.app, key, newerTxnId);
 
         // /oci-ui overview shows full <time data-local> timestamps, 6 tags · 2 manifests, and pulls the concrete version tag
         const indexPage: request.Response = await browser.get("/oci-ui").expect(200);
         expect(indexPage.text).toContain("6 tags · 2 manifests");
-        expect(indexPage.text).toContain("/bearpond:0.1.0-69-96a97eb\"");
-        expect(indexPage.text).toContain("<time data-local datetime=\"");
+        expect(indexPage.text).toContain('/bearpond:0.1.0-69-96a97eb"');
+        expect(indexPage.text).toContain('<time data-local datetime="');
         expect(indexPage.text).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
 
         // /oci-ui/repository/bearpond defaults to 0.1.0-69-96a97eb (not sha-96a97eb) and groups 6 tags into 2 version rows
         const repoPage: request.Response = await browser.get("/oci-ui/repository/bearpond").expect(200);
         expect(repoPage.text).toContain("/bearpond:0.1.0-69-96a97eb</pre>");
-        expect(repoPage.text).toContain("Tagged versions <span class=\"tab-count\">2</span>");
-        expect(repoPage.text).toContain("<span class=\"rail-label\">Tagged versions</span><span class=\"kv-val mono-small\">2</span>");
-        expect(repoPage.text).toContain("<span class=\"rail-label\">Tags</span><span class=\"kv-val mono-small\">6</span>");
-        expect(repoPage.text).toContain("<span class=\"rail-label\">Manifests</span><span class=\"kv-val mono-small\">2</span>");
+        expect(repoPage.text).toContain('Tagged versions <span class="tab-count">2</span>');
+        expect(repoPage.text).toContain(
+            '<span class="rail-label">Tagged versions</span><span class="kv-val mono-small">2</span>',
+        );
+        expect(repoPage.text).toContain('<span class="rail-label">Tags</span><span class="kv-val mono-small">6</span>');
+        expect(repoPage.text).toContain(
+            '<span class="rail-label">Manifests</span><span class="kv-val mono-small">2</span>',
+        );
         expect(repoPage.text).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
 
-        // extract the Tagged versions table panel and verify each manifest digest appears once and pills are ordered
-        // [latest] -> [0.1.0-69-96a97eb] -> [main] -> [sha-96a97eb]
         const taggedPanelMatch: RegExpExecArray | null =
             /<div class="tab-panel tab-tags">([\s\S]*?)<\/div>\s*<div class="tab-panel tab-manifests">/.exec(
                 repoPage.text,
@@ -550,10 +813,10 @@ describe("OCI distribution registry", () => {
         expect(newerDigestOccurrences).toBe(1);
         expect(olderDigestOccurrences).toBe(1);
 
-        const latestPillIndex: number = taggedPanelHtml.indexOf("is-latest\">latest</a>");
+        const latestPillIndex: number = taggedPanelHtml.indexOf('is-latest">latest</a>');
         const versionPillIndex: number = taggedPanelHtml.indexOf(">0.1.0-69-96a97eb</a>");
         const mainPillIndex: number = taggedPanelHtml.indexOf(">main</a>");
-        const shaPillIndex: number = taggedPanelHtml.indexOf("is-muted\">sha-96a97eb</a>");
+        const shaPillIndex: number = taggedPanelHtml.indexOf('is-muted">sha-96a97eb</a>');
         expect(latestPillIndex).toBeGreaterThan(-1);
         expect(versionPillIndex).toBeGreaterThan(latestPillIndex);
         expect(mainPillIndex).toBeGreaterThan(versionPillIndex);
@@ -561,15 +824,18 @@ describe("OCI distribution registry", () => {
         expect(repoPage.text).not.toContain('class="detail-layout"');
         expect(repoPage.text).toContain('href="/oci-ui/repository/bearpond/version/0.1.0-69-96a97eb"');
 
-        // Level 3 version detail route renders dedicated version header, pull commands, layers, annotations, and metadata tab
+        // Level 3 version detail route renders dedicated version header, pull commands, layers, dependencies, annotations, and metadata tab
         const versionPage: request.Response = await browser
             .get("/oci-ui/repository/bearpond/version/0.1.0-69-96a97eb")
             .expect(200);
         expect(versionPage.text).toContain('href="/oci-ui/repository/bearpond"');
-        expect(versionPage.text).toContain('<code class="pkg-version" title="0.1.0-69-96a97eb">0.1.0-69-96a97eb</code>');
+        expect(versionPage.text).toContain(
+            '<code class="pkg-version" title="0.1.0-69-96a97eb">0.1.0-69-96a97eb</code>',
+        );
         expect(versionPage.text).toContain("/bearpond:0.1.0-69-96a97eb</pre>");
         expect(versionPage.text).toContain(`/bearpond@${newerDigest}</pre>`);
         expect(versionPage.text).toContain("Config &amp; Layers");
+        expect(versionPage.text).toContain("Dependencies");
         expect(versionPage.text).toContain("Annotations &amp; Labels");
         expect(versionPage.text).toContain("Metadata &amp; Provenance");
         expect(versionPage.text).toContain("96a97eb");
@@ -578,11 +844,17 @@ describe("OCI distribution registry", () => {
 
     it("keeps repository access records separate while sharing equal blob bytes", async () => {
         const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
-        const teamKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase, "team-only", ["/oci/main/team"]);
+        const teamKey: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase, "team-only", [
+            "/oci/main/team",
+        ]);
         const bytes: Buffer = Buffer.from("team-content");
-        const digest: OciDigest = await uploadBlob(testServer.app, teamKey, "team/app", bytes);
+        const txnId: string = await openTransaction(testServer.app, teamKey);
+        const digest: OciDigest = await uploadBlobInTransaction(testServer.app, teamKey, txnId, "team/app", bytes);
+        await commitTransaction(testServer.app, teamKey, txnId);
+
+        const secondTxnId: string = await openTransaction(testServer.app, teamKey);
         await request(testServer.app)
-            .post("/v2/other/app/blobs/uploads/")
+            .post(`/v2/transactions/${secondTxnId}/other/app/blobs/uploads/`)
             .auth("token", teamKey)
             .expect(403);
         await request(testServer.app)
@@ -594,7 +866,7 @@ describe("OCI distribution registry", () => {
             .auth("token", teamKey)
             .expect(200, {name: "other/app", tags: []});
         const invalidName: request.Response = await request(testServer.app)
-            .post("/v2/Team/app/blobs/uploads/")
+            .post(`/v2/transactions/${secondTxnId}/Team/app/blobs/uploads/`)
             .auth("token", teamKey)
             .expect(400);
         expect(errorCode(invalidName)).toBe("NAME_INVALID");

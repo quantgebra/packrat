@@ -21,6 +21,8 @@ import type {PypiRelease} from "@/modules/pypi/model/pypi-release";
 import {PypiProjectListing, PypiView} from "@/http/modules/pypi/pypi-view";
 import {PypiModule} from "@/modules/pypi/pypi-module";
 import type {PageRenderer} from "@/http/pages/page-renderer";
+import * as dependencyViewModule from "@/http/pages/dependency-view";
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {DownloadStats, PackageVersionDownloads, RepositoryVersionDownloads} from "@/core/stats/download-stats";
 import * as routeParams from "@/http/route-params";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -453,6 +455,16 @@ export class PypiController {
         }
         const canWithdraw: boolean = PypiController.canWithdraw(req.auth!, project);
         const selectedPublished: PublishedVersion | undefined = read.publishedVersions.get(selected.version.key);
+        const dependencyDossier: DependencyDossierView = await requestEntityManagers
+            .entityManagerOf<EntityManager>(res)
+            .transactional((entityManager: EntityManager) =>
+                dependencyViewModule.loadDependencyDossier(entityManager, {
+                    mountPath: PypiModule.mount.path,
+                    format: "pypi",
+                    packageName: project.normalizedName,
+                    version: selected.version.key,
+                }),
+            );
         res.type("html").send(this.pypiView.browserProject(
             project,
             releases,
@@ -464,6 +476,7 @@ export class PypiController {
             req.loginSession?.csrfToken ?? "",
             read.publishedVersions,
             selectedPublished?.source,
+            dependencyDossier,
         ));
     }
 

@@ -12,9 +12,15 @@ export class OciUploadEntity {
     private static readonly LIFETIME_MS: number = 24 * 60 * 60 * 1000;
 
     // -----------------------------------------------------------------------------------------------------------------
-    static create(entityManager: EntityManager, repositoryName: string, now: Date = new Date()): OciUploadEntity {
+    static create(
+        entityManager: EntityManager,
+        repositoryName: string,
+        transactionId: string | null = null,
+        now: Date = new Date(),
+    ): OciUploadEntity {
         const result: OciUploadEntity = new OciUploadEntity(
             repositoryName,
+            transactionId,
             now,
             new Date(now.getTime() + OciUploadEntity.LIFETIME_MS),
         );
@@ -23,12 +29,20 @@ export class OciUploadEntity {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    static async findByIdAndRepository(
+    static async findByIdTransactionAndRepository(
         entityManager: EntityManager,
         id: string,
+        transactionId: string,
         repositoryName: string,
     ): Promise<OciUploadEntity | null> {
-        const result: OciUploadEntity | null = await entityManager.findOne(OciUploadEntity, {id, repositoryName});
+        const result: OciUploadEntity | null = await entityManager.findOne(
+            OciUploadEntity,
+            {
+                id,
+                transactionId,
+                repositoryName,
+            },
+        );
         return result;
     }
 
@@ -42,6 +56,16 @@ export class OciUploadEntity {
         return result;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // lists every open resumable upload session belonging to one open publish transaction.
+    static async listByTransaction(
+        entityManager: EntityManager,
+        transactionId: string,
+    ): Promise<OciUploadEntity[]> {
+        const result: OciUploadEntity[] = await entityManager.find(OciUploadEntity, {transactionId});
+        return result;
+    }
+
     // =================================================================================================================
     // INSTANCE
     // =================================================================================================================
@@ -49,6 +73,8 @@ export class OciUploadEntity {
     readonly id: string;
     // slash-separated OCI repository receiving the blob.
     readonly repositoryName: string;
+    // owning publish transaction UUID for transactional OCI uploads.
+    readonly transactionId: string | null;
     // bytes currently in the upload's temporary file.
     size: number;
     // when the upload began.
@@ -59,9 +85,10 @@ export class OciUploadEntity {
     readonly expiresAt: Date;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(repositoryName: string, createdAt: Date, expiresAt: Date) {
+    constructor(repositoryName: string, transactionId: string | null, createdAt: Date, expiresAt: Date) {
         this.id = crypto.randomUUID();
         this.repositoryName = repositoryName;
+        this.transactionId = transactionId;
         this.size = 0;
         this.createdAt = createdAt;
         this.updatedAt = createdAt;
@@ -97,6 +124,11 @@ export const OciUploadEntitySchema: EntitySchema<OciUploadEntity> = new EntitySc
         },
         repositoryName: {
             type: "string",
+        },
+        transactionId: {
+            type: "string",
+            nullable: true,
+            index: "oci_uploads_transaction_id_idx",
         },
         size: {
             type: "integer",

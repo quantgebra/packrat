@@ -35,10 +35,9 @@ export class CliError extends Error {
                 checksum_mismatch: "Upload the correct file and its checksums before committing.",
                 version_exists: "This version is already published. Inspect the original transaction. Retry its commit if needed; use a new version only for different files.",
                 unsupported_transaction_format: "Check the format and whether this server has Python support enabled.",
-                provenance_already_set: "Provenance is already recorded for this published version. Only an administrator can overwrite existing provenance.",
-                provenance_forbidden: "Use an API key permitted to publish to this package or repository path.",
-                package_version_not_found: "Publish the package version or OCI image first, then record its provenance.",
-                provenance_fields_required: "Supply at least one provenance field (--github-repo, --github-commit, --build-url, or --github-env).",
+                invalid_dependencies: "Check the resolved dependency bundle JSON schema before updating transaction metadata.",
+                unmatched_dependency_bundle: "Every dependency bundle must match a package version or OCI manifest staged in this transaction.",
+                transaction_required: "Direct non-transactional publishes are disabled. Start a transaction, push to its transaction endpoint, then commit.",
             };
             let hint: string = hints[code] ?? "Inspect the transaction and check the command arguments.";
             if (!status || status >= 500) {

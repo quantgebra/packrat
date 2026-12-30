@@ -1,6 +1,7 @@
 // this describes what the Maven page templates in views/maven are filled from. Templates only interpolate escaped
 // values and iterate prepared lists; every decision about what appears is made by MavenPageController.
 
+import type {DependencyDossierView} from "@/http/pages/dependency-view";
 import type {PaginationView} from "@/http/pages/pagination-view";
 import type {ProvenanceView} from "@/http/pages/provenance-view";
 
@@ -184,6 +185,7 @@ export type MavenPackageView = {
     dependencies: MavenDependencyView[];
     dependencyCount: number;
     hasDependencies: boolean;
+    dependencyDossier: DependencyDossierView;
     files: MavenPackageFileView[];
     fileCount: number;
     notice: string | null;

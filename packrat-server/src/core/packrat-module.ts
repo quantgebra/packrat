@@ -2,6 +2,7 @@
 // wires siblings, and collects publishers for the shared transaction service. A module's HTTP routes and sidebar entry
 // belong to its HTTP adapter (http/http-module.ts), so a module itself never depends on the web framework.
 
+import type {TransactionParticipant} from "@/core/transactions/transaction-participant";
 import type {TransactionPublisher} from "@/core/transactions/transaction-publisher";
 import type {EntityManager} from "@mikro-orm/sql";
 import type {Mount} from "@/core/namespace/mount";
@@ -26,6 +27,8 @@ export interface PackRatModule {
     readonly name: string;
     // transaction publishers connecting the module's uploads to the shared lifecycle.
     readonly publishers: TransactionPublisher[];
+    // optional participants connecting non-catalog transactional staging (such as OCI) to the shared lifecycle.
+    readonly participants?: TransactionParticipant[];
 
     // -----------------------------------------------------------------------------------------------------------------
     // read what the module keeps in the database and needs before it serves, such as the repositories it serves, in the

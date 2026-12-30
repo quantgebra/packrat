@@ -3,6 +3,7 @@
 // publish step: a release becomes visible when the catalog records its files, and a published release is sealed.
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import type {ResolvedDependencyItem} from "@/core/dependencies/artifact-dependency-entity";
 import {TransactionError, Transaction, TransactionGroup} from "@/core/transactions/transaction";
 import type {AcceptedUpload, IncomingFile, TransactionPublisher} from "@/core/transactions/transaction-publisher";
 import type {TransactionStore} from "@/core/transactions/transaction-store";
@@ -191,5 +192,34 @@ export class MavenTransactionPublisher implements TransactionPublisher {
         if (existing !== null) {
             throw this.conflict(existing);
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // extract concrete non-test dependencies declared in the staged flattened POM when no explicit dependency bundle
+    // was attached to the transaction.
+    async extractDependencies(
+        transaction: Transaction,
+        group: TransactionGroup,
+        transactionStore: TransactionStore,
+    ): Promise<ResolvedDependencyItem[]> {
+        const pom: MavenPom | null = await this.stagedPom(transaction, group, transactionStore);
+        const result: ResolvedDependencyItem[] = [];
+        if (pom !== null) {
+            for (const dependency of pom.dependencies) {
+                const versionText: string = dependency.version?.trim() ?? "";
+                const hasConcreteVersion: boolean = versionText !== "" && !/\$\{[^}]*\}/.test(versionText);
+                const isTestOnly: boolean = dependency.scope === "test";
+                if (hasConcreteVersion && !isTestOnly) {
+                    result.push({
+                        ecosystem: "maven",
+                        name: `${dependency.groupId}:${dependency.artifactId}`,
+                        version: versionText,
+                        ...(dependency.scope !== undefined ? {scope: dependency.scope} : {}),
+                        isDirect: true,
+                    });
+                }
+            }
+        }
+        return result;
     }
 }

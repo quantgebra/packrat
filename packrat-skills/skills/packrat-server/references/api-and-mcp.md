@@ -14,8 +14,8 @@
 | `GET /llm-tools` | Browser login session | Interactive Web UI guide for installing skills (`npx skills` or `.tar.gz`) and connecting MCP clients. |
 | `GET /llm-tools/skills.tar.gz` *(alias `/account/keys/skills.tar.gz`)* | Browser login session | Browser download of `packrat-skills.tar.gz`. |
 | `POST /mcp` *(alias `POST /api/mcp`)* | API key (`Bearer pr_...`) | Stateless Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint (`GET`/`DELETE` return `405`). |
-| `DELETE /api/oci/repositories/<name>` | API key with publish scope on `/oci/main/<name>` *(or admin session + `Origin`)* | Soft-deletes an unused OCI repository's tag, manifest, and blob pointers (`409 oci_repository_has_downloads` if recorded pulls exist) while leaving shared CAS blobs in `oci/blobs/` untouched. |
-| `POST /transactions` & `/transactions/:id/*` | API key (`Bearer pr_...`) with publish permission | Atomic multi-file staging, provenance metadata (`PATCH /transactions/:id/metadata`), status inspection, commit, and cancel. |
+| `DELETE /api/oci/repositories/<name>` | API key with publish scope on `/oci/main/<name>` *(or admin session + `Origin`)* | Soft-deletes an unused OCI repository's tag, manifest, dependency, and blob pointers (`409 oci_repository_has_downloads` if recorded pulls exist) while leaving shared CAS blobs in `oci/blobs/` untouched. |
+| `POST /transactions`, `/transactions/:id/*`, & `/v2/transactions/:id/*` | API key (`Bearer pr_...`) with publish permission | Atomic staging across all six formats (including OCI container pushes), build provenance & resolved dependency metadata (`PATCH /transactions/:id/metadata`), status inspection, commit, and cancel. |
 
 *(Note: Cookie-only browser requests to `/api/skills*` and `/mcp` are rejected with `401 Unauthorized` so cross-site pages cannot invoke API or MCP endpoints with ambient cookies. Always pass `Authorization: Bearer pr_...`.)*
 
@@ -85,7 +85,7 @@ Export `PACKRAT_API_KEY` before launching `kimi` (`set -a && . ~/.config/packrat
 
 ## 3. Read-Only MCP Tools Catalog
 
-All MCP tools on PackRat are **read-only** (`readOnlyHint: true`) and work with any valid API key (including keys with a read-only ceiling):
+All eight MCP tools on PackRat are **read-only** (`readOnlyHint: true`) and work with any valid API key (including keys with a read-only ceiling):
 
 | Tool | Arguments | What It Returns |
 | :--- | :--- | :--- |
@@ -93,6 +93,7 @@ All MCP tools on PackRat are **read-only** (`readOnlyHint: true`) and work with 
 | `list_repositories` | `moduleName?` (`"maven" \| "npm" \| "nuget" \| "pypi" \| "oci" \| "artifacts"`) | Every active repository mount (`moduleName`, `repositoryName`, `mountPath`, `endpointPath`, `browseUrl`, `packageCount`), optionally filtered to one format. |
 | `search_packages` | `query?`, `moduleName?`, `limit?` (`1`–`200`, default `50`) | Cross-ecosystem package search matching every query word across package coordinates, latest version/tag, repository mount, and summary, sorted newest-published first. |
 | `list_packages` | `mountPath` (required, e.g. `"/maven/releases"`, `"/npm/main"`, `"/oci/main"`), `query?`, `limit?` (`1`–`200`, default `50`) | Lists packages in one repository mount with `versionCount`, `latestVersion`, `totalDownloads`, `publishedAt`, and optional `summary`. |
-| `list_package_versions` | `mountPath` (required), `packageName` (required; Maven accepts `groupId/artifactId` or `groupId:artifactId`) | Every published version (or OCI tags & manifests) of one package, including `publishedAt`, `publishedBy`, `transactionId`, GitHub `source` (`githubRepo`, `githubCommit`), `downloadCount`, and format flags (`isWithdrawn`, `packaging`). |
-| `get_package_version` | `mountPath` (required), `packageName` (required), `version` (required; OCI accepts a tag name or `sha256:...` digest) | Full dossier for one version: provenance, total & per-file download counts, every published file (`fileName`, `path`, `size`, `sha256`), and parsed format metadata (Maven POM coordinates/dependencies, npm `package.json` dependencies & SRI integrity, NuGet Nuspec & framework groups, PyPI `Requires-Python`/`Requires-Dist`/withdrawal, OCI manifest/index descriptors & annotations, or Generic Artifact `buildinfo.json`). |
-| `get_transaction` | `transactionId` (required UUID) | Read-only inspection of a publish transaction (`id`, `status`, `actorLabel`, `createdAt`, `expiresAt`, `committedAt`, `source`, and `files`). |
+| `list_package_versions` | `mountPath` (required), `packageName` (required; Maven accepts `groupId/artifactId` or `groupId:artifactId`) | Every published version (or OCI tags & manifests) of one package, including `publishedAt`, `publishedBy`, `transactionId`, GitHub `source` (`githubRepo`, `githubCommit`, `buildUrl`, `buildLabel`), `downloadCount`, and format flags (`isWithdrawn`, `packaging`). |
+| `get_package_version` | `mountPath` (required), `packageName` (required), `version` (required; OCI accepts a tag name or `sha256:...` digest) | Full dossier for one version: provenance, total & per-file download counts, every published file (`fileName`, `path`, `size`, `sha256`), parsed format metadata, exact lockfile `resolvedDependencies` (with internal PackRat `internalUrl` links when hosted locally), and reverse `usedBy` dependents. |
+| `find_dependents` | `ecosystem` (required: `"npm" \| "pypi" \| "nuget" \| "maven" \| "oci" \| "system" \| "generic"`), `packageName` (required), `version?`, `limit?` (`1`–`500`, default `100`) | Reverse dependency lookup returning every published library version and OCI container image across PackRat whose resolved build dependencies include `packageName` (optionally pinned to `version`). |
+| `get_transaction` | `transactionId` (required UUID) | Read-only inspection of a publish transaction (`id`, `status`, `actorLabel`, `createdAt`, `expiresAt`, `committedAt`, `source`, `dependencies`, and staged/committed `files` including OCI manifests). |

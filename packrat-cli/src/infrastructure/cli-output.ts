@@ -58,6 +58,9 @@ export class CliOutput {
                 }
                 lines.push(`Build: ${buildLine}`);
             }
+            if (report.dependencies !== undefined && report.dependencies.length > 0) {
+                lines.push(`Dependency bundles: ${report.dependencies.length}`);
+            }
             const packageVersions: string[] = [...new Set(report.files.map((file) => `${file.package.name} ${file.package.version}`))];
             for (const packageVersion of packageVersions) {
                 lines.push(`Package: ${packageVersion}`);

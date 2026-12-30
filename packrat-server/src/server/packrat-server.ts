@@ -25,7 +25,6 @@ import {AuditLog} from "@/core/audit/audit-log";
 import {DownloadStats} from "@/core/stats/download-stats";
 import {TransactionService} from "@/core/transactions/transaction-service";
 import {TransactionStore} from "@/core/transactions/transaction-store";
-import {ProvenanceService} from "@/server/provenance-service";
 import {BlobStore} from "@/core/storage/blobs/blob-store";
 import {CatalogReader} from "@/core/catalog/catalog-reader";
 import {MavenModule} from "@/modules/maven/maven-module";
@@ -38,6 +37,7 @@ import type {Database} from "@/database";
 import type {EntityManager} from "@mikro-orm/sql";
 import type {PackRatModule} from "@/core/packrat-module";
 import type {ServerConfig} from "@/server/server-config";
+import type {TransactionParticipant} from "@/core/transactions/transaction-participant";
 import type {TransactionPublisher} from "@/core/transactions/transaction-publisher";
 import type {Mount} from "@/core/namespace/mount";
 import {RepositoryEntity} from "@/core/namespace/repository-entity";
@@ -152,10 +152,8 @@ export class PackRatServer {
     public readonly artifacts: ArtifactsModule | null;
     // the OCI distribution module, or null when it is disabled.
     public readonly oci: OciModule | null;
-    // one upload lifecycle shared by every format, fed by the modules' publishers.
+    // one upload lifecycle shared by every format, fed by the modules' publishers and participants.
     public readonly transactionService: TransactionService;
-    // write-once post-publish build provenance attachment across catalog modules and OCI.
-    public readonly provenanceService: ProvenanceService;
     // timer that expires abandoned transactions, null when cleanup is off or after close.
     private cleanupTimer: NodeJS.Timeout | null;
     // the cleanup currently running, which close waits for.
@@ -200,20 +198,13 @@ export class PackRatServer {
         ) ?? null;
         this.oci = this.modules.find((module): module is OciModule => module instanceof OciModule) ?? null;
 
-        // every module's publishers join the shared transaction lifecycle
+        // every module's publishers and non-catalog participants join the shared transaction lifecycle
         const publishers: TransactionPublisher[] = this.modules.flatMap((module) => module.publishers);
+        const participants: TransactionParticipant[] = this.modules.flatMap((module) => module.participants ?? []);
         this.transactionService = new TransactionService(
             new TransactionStore(this.blobStore),
             publishers,
-        );
-        this.provenanceService = new ProvenanceService(
-            this.catalogReader,
-            this.maven,
-            this.npm,
-            this.nuget,
-            this.pypi,
-            this.artifacts,
-            this.oci,
+            participants,
         );
 
         this.cleanupTimer = null;

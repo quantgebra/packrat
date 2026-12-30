@@ -4,15 +4,16 @@ description: >-
   Consume and publish packages against a PackRat artifact repository across
   Maven, npm, NuGet, PyPI, OCI container images and artifacts, and generic
   build artifacts, or automate uploads and downloads with the packrat CLI
-  (transactions, buildinfo, provenance set, maven settings-generate, pypi
-  upload/withdraw, generic artifact bundles) and GitHub/CI build provenance
-  metadata. Use whenever the user asks to configure package managers, CI
-  publish workflows, API keys, or the packrat CLI for PackRat.
+  (transactions, buildinfo, maven settings-generate, pypi upload/withdraw,
+  generic artifact bundles), exact lockfile-resolved dependencies, and
+  GitHub/CI build provenance metadata. Use whenever the user asks to configure
+  package managers, CI publish workflows, API keys, or the packrat CLI for
+  PackRat.
 ---
 
 # Consuming & Publishing Packages with PackRat (`packrat-packages`)
 
-PackRat is a self-hosted multi-format artifact repository that speaks the native wire protocols of Maven, npm, NuGet, PyPI, and OCI, plus a generic versioned build-artifact store. Multi-file publishes stage inside an atomic **transaction** and only become visible when committed.
+PackRat is a self-hosted multi-format artifact repository that speaks the native wire protocols of Maven, npm, NuGet, PyPI, and OCI, plus a versioned generic build-artifact store. Every publish across **all six formats** stages inside an open **transaction** (alongside build provenance and exact lockfile-resolved runtime dependencies) and only becomes visible on canonical read mounts when committed.
 
 *(For deploying, configuring, administering, or troubleshooting the PackRat server itself, or connecting its `/mcp` endpoint, use the `packrat-server` skill.)*
 
@@ -43,24 +44,22 @@ Package clients send the key as an HTTP `Bearer` token, the password of HTTP `Ba
 
 ## 2. Quick Map of the Six Package Formats
 
-| Format | Default Endpoint Path | Web UI Path | Native Clients | Immutability & Protocol Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **Maven** | `/maven/releases` *(plus any extra `/maven/<repo>`)* | `/maven-ui/<repo>` | `mvn`, Gradle | Release-only (`-SNAPSHOT` is refused with `snapshots_not_supported`). Multi-file deploy via transaction `uploadUrl` (`/transactions/<id>/maven/<repo>`). Checksums verified at commit. |
-| **npm** | `/npm/main` | `/npm-ui` | `npm`, `pnpm`, `yarn` | Scoped (`@org/pkg`) and unscoped packages. Sealed versions; `package.json` is read directly from the uploaded `.tgz` tarball. Authenticate with `_authToken`. |
-| **NuGet** | `/nuget/main/v3/index.json` | `/nuget-ui` | `dotnet nuget`, `nuget` | NuGet v3 service index, flat container, search, and push (`PUT /nuget/main/api/v2/package` or via transaction). Versions are sealed. |
-| **PyPI** | `/pypi/main/simple/` *(upload: `/transactions/<id>/pypi/main/`)* | `/pypi-ui` | `pip`, `uv`, `twine`, `packrat pypi` | PEP 503 simple index + transactional Twine upload (`/transactions/<id>/pypi/main/`). Versions are sealed; bad releases can be **withdrawn** (PEP 592 yanked). |
-| **OCI** | `/v2/` *(publish role: `publish:oci:main`, scope `/oci/main`)* | `/oci-ui` | `docker`, `podman`, `oras`, `helm` | OCI Distribution Spec v1.1: resumable blob uploads, multi-arch image indexes, OCI artifact manifests & referrers. Tags are mutable; `sha256:...` manifests are immutable. |
-| **Generic Artifacts** | `/artifacts/main` | `/artifacts-ui` | `packrat` CLI, `curl` | Versioned file bundles with a `buildinfo.json` provenance declaration. Sealed versions; downloadable per file or as `<version>.zip`. |
+Canonical endpoints are strictly read-only (`405` on bare non-transactional pushes); all publishes target an open transaction URL:
+
+| Format | Canonical Read Endpoint | Transactional Stage Endpoint | Web UI Path | Native Clients | Immutability & Protocol Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Maven** | `/maven/releases` *(plus `/maven/<repo>`)* | `/transactions/<id>/maven/<repo>` | `/maven-ui/<repo>` | `mvn`, Gradle | Release-only (`-SNAPSHOT` is refused with `snapshots_not_supported`). Checksums verified and concrete flattened-POM dependencies extracted at commit. |
+| **npm** | `/npm/main` | `/transactions/<id>/npm/main/` | `/npm-ui` | `npm`, `pnpm`, `yarn` | Scoped (`@org/pkg`) and unscoped packages. Sealed versions; `package.json` is extracted directly from `.tgz`. |
+| **NuGet** | `/nuget/main/v3/index.json` | `/transactions/<id>/nuget/main/v3/index.json` | `/nuget-ui` | `dotnet nuget`, `nuget` | NuGet v3 service index, flat container, and search. Transactional index advertises `PackagePublish/2.0.0` (`.../api/v2/package`). |
+| **PyPI** | `/pypi/main/simple/` | `/transactions/<id>/pypi/main/` | `/pypi-ui` | `pip`, `uv`, `twine`, `packrat pypi` | PEP 503 simple index + transactional Twine upload. Versions are sealed; bad releases can be **withdrawn** (PEP 592 yanked). |
+| **OCI** | `/v2/<repo>` | `/v2/transactions/<id>/<repo>` *(push `<host>/transactions/<id>/<repo>:<tag>`)* | `/oci-ui` | `docker`, `podman`, `oras`, `helm` | OCI Distribution Spec v1.1: resumable blob uploads, multi-arch image indexes, cross-repo blob mounts, intra-transaction reads, and atomic tag/manifest promotion on commit (`transactions` is a reserved top-level OCI prefix). |
+| **Generic Artifacts** | `/artifacts/main` | `/transactions/<id>/artifacts/main/:pkg/:ver` | `/artifacts-ui` | `packrat` CLI, `curl` | Versioned file bundles with a `buildinfo.json` SHA-256 manifest. Sealed versions; downloadable per file or as `<version>.zip`. |
 
 ---
 
-## 3. Core Publishing Workflow & Build Provenance with `packrat` CLI
+## 3. Core Transactional Publishing Workflow, Provenance & Resolved Dependencies
 
-PackRat displays clickable **Source repository**, **Git commit**, and **CI build run** links across all six package formats (and exposes them through `/mcp`).
-
-### A. Transactional Publishing (Maven, PyPI, Generic Artifacts, or Multi-Package NuGet/npm)
-
-Formats with multi-file releases should publish inside an explicit **transaction** so partial or interrupted CI jobs never leave half-published versions, passing `--github-env` (or explicit `--github-repo`, `--github-commit`, `--build-url`, `--build-label`) at `transaction start` or `transaction update-metadata`:
+PackRat records clickable **Source repository**, **Git commit**, **CI build run** provenance, and **exact lockfile-resolved runtime dependencies** (powering cross-package **Dependencies** and **Used By** views in the UI and `/mcp`) inside the open transaction before `commit` seals the release:
 
 ```bash
 # 1. Configure target server (or pass --server https://packrat.example; PACKRAT_API_KEY comes from env)
@@ -69,42 +68,26 @@ packrat config set-server https://packrat.example
 # 2. Open an empty 24-hour staging transaction with GitHub Actions provenance auto-detected:
 TXN_ID=$(packrat transaction start --github-env)
 
-#    (Or attach/update provenance on an open transaction explicitly:)
-# packrat transaction update-metadata "$TXN_ID" \
-#   --github-repo "https://github.com/$GITHUB_REPOSITORY" \
-#   --github-commit "$GITHUB_SHA" \
-#   --build-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-#   --build-label "$GITHUB_WORKFLOW #$GITHUB_RUN_NUMBER"
+# 3. Stage files using your ecosystem's native tool against the transaction endpoint:
+#    - Maven:   mvn deploy -DaltDeploymentRepository="packrat::https://packrat.example/transactions/$TXN_ID/maven/releases"
+#    - npm:     npm publish --registry "https://packrat.example/transactions/$TXN_ID/npm/main/"
+#    - NuGet:   dotnet nuget push artifacts/*.nupkg --source "https://packrat.example/transactions/$TXN_ID/nuget/main/v3/index.json" --api-key "$PACKRAT_API_KEY"
+#    - PyPI:    packrat pypi upload "$TXN_ID" dist/*
+#    - OCI:     docker push "packrat.example/transactions/$TXN_ID/platform/worker:1.4.0"
+#    - Generic: packrat transaction upload "$TXN_ID" ./out/* --package my-bundle --version 1.4.0 --buildinfo buildinfo.json
 
-# 3. Stage files using your ecosystem's native tool against /transactions/$TXN_ID/<mount>
-#    (e.g., mvn deploy -DaltDeploymentRepository=packrat::https://packrat.example/transactions/$TXN_ID/maven/releases,
-#     packrat pypi upload "$TXN_ID" dist/*, or packrat transaction upload "$TXN_ID" ...)
+# 4. Optionally attach exact lockfile-resolved runtime dependencies (or update provenance) while open:
+# packrat transaction update-metadata "$TXN_ID" --dependencies-file resolved-dependencies.json
 
-# 4. Atomically validate checksums/manifests and publish everything at once
+# 5. Atomically validate checksums/manifests, seal provenance & dependencies, and publish everything at once:
 packrat transaction commit "$TXN_ID"
 ```
 
-### B. Post-Publish Provenance for Native Clients (`packrat provenance set`)
-
-When publishing directly with native tools that do not carry full CI provenance (`docker push` / `buildx`, `npm publish`, `dotnet nuget push`, or `twine`), attach write-once provenance immediately after publishing via `packrat provenance set` (`PUT /api/provenance`):
-
-```bash
-# OCI image (by tag or immutable sha256:... manifest digest):
-packrat --server https://packrat.example provenance set \
-  --format oci --package platform/worker --version 1.4.0 --github-env
-
-# npm, NuGet, PyPI, Maven, or Generic Artifacts:
-packrat --server https://packrat.example provenance set \
-  --format npm --package @myorg/sdk --version 1.4.0 --github-env
-```
-
-> **Write-once rule**: Any API key permitted to publish to that package/repository path may record provenance once (`409 provenance_already_set` on subsequent attempts); only administrators may overwrite existing provenance.
->
-> **Lifecycle rule**: Each `packrat` subcommand performs only its own step (`transaction start`, `upload` / `pypi upload`, `commit`, `cancel`, or `provenance set`). Staged files never become visible until `packrat transaction commit <id>` succeeds.
+> **Lifecycle rule**: Provenance and resolved dependencies can only be set while the transaction is `open` (`POST /transactions` or `PATCH /transactions/:id/metadata`) and seal permanently when `packrat transaction commit <id>` succeeds. Each `packrat` subcommand performs only its own step (`transaction start`, `upload` / `pypi upload`, `update-metadata`, `commit`, or `cancel`).
 
 ---
 
 ## Progressive References (Read for Exact Configs & Commands)
 
-- **[Native Client Setup & Publish Recipes](./references/client-protocols.md)** — Ready-to-use configuration files and CI commands for Maven (`settings.xml` / `pom.xml` / Gradle), npm (`.npmrc`), NuGet (`nuget.config` / `dotnet nuget`), PyPI (`pip` / `uv` / `twine`), OCI (`docker` / `oras` / `helm`), and Generic Artifacts.
-- **[`packrat` CLI & Transaction REST API Reference](./references/cli-and-transactions.md)** — Complete `packrat` CLI subcommand and flag catalog, profile/environment precedence, `buildinfo.json` generation, and raw HTTP `/transactions/*` endpoints.
+- **[Native Client Setup & Publish Recipes](./references/client-protocols.md)** — Ready-to-use configuration files and transactional CI commands for Maven (`settings.xml` / `pom.xml` / Gradle), npm (`.npmrc`), NuGet (`nuget.config` / `dotnet nuget`), PyPI (`pip` / `uv` / `twine`), OCI (`docker` / `buildx` / `oras` / `helm`), and Generic Artifacts.
+- **[`packrat` CLI & Transaction REST API Reference](./references/cli-and-transactions.md)** — Complete `packrat` CLI subcommand and flag catalog, profile/environment precedence, `buildinfo.json` generation, `--dependencies-file` schema, and raw HTTP `/transactions/*` endpoints.

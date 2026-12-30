@@ -18,6 +18,7 @@ import type {Transaction} from "@/core/transactions/transaction";
 import type {Actor} from "@/core/auth/actor";
 import * as uploadKeyFixture from "@/tests/support/upload-key-fixture";
 import {NugetController} from "@/http/modules/nuget/nuget-controller";
+import {TransactionController} from "@/http/transactions/transaction-controller";
 import {Permissions} from "@/core/auth/permissions";
 import {OidcProviders} from "@quantgebra/barnowl-auth/oidc/OidcProviders.js";
 import {OidcAuthentication} from "@quantgebra/barnowl-auth/oidc/OidcAuthentication.js";
@@ -93,18 +94,28 @@ export async function createNugetTestApp(root: string, database: Database): Prom
         },
         new PageRenderer(path.resolve(__dirname, "..", "..", "ui", "views"), () => []),
     );
+    const auditService: AuditService = new AuditService(database.entityManager());
     const nugetController: NugetController = new NugetController(
         database.entityManager(),
-        new AuditService(database.entityManager()),
+        auditService,
         nugetRepository,
         new NugetCatalog(nugetRepository),
         authController,
         new DownloadStats(database.entityManager()),
         transactionService,
     );
+    const transactionController: TransactionController = new TransactionController(
+        database.entityManager(),
+        transactionService,
+        authController,
+        auditService,
+    );
     const app: express.Express = express();
     app.set("trust proxy", 1);
+    app.use(express.json());
     app.use(requestEntityManagers.createRequestHandler(database.entityManager()));
+    app.use(transactionController.createRouter());
+    app.use(nugetController.transactionRouter());
     app.use(NugetModule.mount.path, nugetController.createRouter());
     return {
         app,

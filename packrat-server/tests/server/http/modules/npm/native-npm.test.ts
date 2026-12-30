@@ -88,9 +88,46 @@ it.skipIf(!isNpmAvailable)("publishes real npm packages and installs them back",
         const scoped: string = path.join(testServer.tempRoot, "scoped");
         await writePackage(plain, "native-demo", "1.0.0");
         await writePackage(scoped, "@example/native-demo", "2.0.0");
-        await npm(plain, home, ["publish"]);
-        await npm(scoped, home, ["publish"]);
-        await expect(npm(plain, home, ["publish"])).rejects.toThrow(/cannot publish over the previously published version/);
+
+        // bare non-transactional publish against /npm/main/ is rejected with 405
+        await expect(npm(plain, home, ["publish"])).rejects.toThrow(/405|transaction/i);
+
+        // publish native-demo and @example/native-demo in a transaction
+        const firstTxn: request.Response = await request(`http://127.0.0.1:${address.port}`)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .expect(201);
+        const firstRegistry: string = `${firstTxn.body.uploadUrl}/npm/main/`;
+        const firstTokenKey: string = `${firstRegistry.replace(/^https?:/, "")}:_authToken`;
+        await npm(plain, home, [
+            "publish",
+            "--registry",
+            firstRegistry,
+            `--@example:registry=${firstRegistry}`,
+            `--${firstTokenKey}=${uploadKey}`,
+        ]);
+        await npm(scoped, home, [
+            "publish",
+            "--registry",
+            firstRegistry,
+            `--@example:registry=${firstRegistry}`,
+            `--${firstTokenKey}=${uploadKey}`,
+        ]);
+        await request(`http://127.0.0.1:${address.port}`)
+            .post(`/transactions/${firstTxn.body.id}/commit`)
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .expect(200);
+
+        // a second transaction trying to publish an already-published version is refused
+        const dupeTxn: request.Response = await request(`http://127.0.0.1:${address.port}`)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .expect(201);
+        const dupeRegistry: string = `${dupeTxn.body.uploadUrl}/npm/main/`;
+        const dupeTokenKey: string = `${dupeRegistry.replace(/^https?:/, "")}:_authToken`;
+        await expect(
+            npm(plain, home, ["publish", "--registry", dupeRegistry, `--${dupeTokenKey}=${uploadKey}`]),
+        ).rejects.toThrow(/cannot publish over the previously published version/);
 
         const consumer: string = path.join(testServer.tempRoot, "consumer");
         await fs.mkdir(consumer, {recursive: true});
@@ -111,7 +148,13 @@ it.skipIf(!isNpmAvailable)("publishes real npm packages and installs them back",
             // npm sends a token only to the registry URL it is configured for, so the transaction's URL is given its own.
             const transactionRegistry: string = `${opened.body.uploadUrl}/npm/main/`;
             const tokenKey: string = `${transactionRegistry.replace(/^https?:/, "")}:_authToken`;
-            await npm(directory, home, ["publish", "--registry", transactionRegistry, `--${tokenKey}=${uploadKey}`]);
+            await npm(directory, home, [
+                "publish",
+                "--registry",
+                transactionRegistry,
+                `--@example:registry=${transactionRegistry}`,
+                `--${tokenKey}=${uploadKey}`,
+            ]);
         }
         await request(`http://127.0.0.1:${address.port}`).post(`/transactions/${opened.body.id}/commit`).set("Authorization", `Bearer ${uploadKey}`).expect(200);
 

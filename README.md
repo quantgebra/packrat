@@ -84,8 +84,8 @@ Most teams publishing private packages across languages end up choosing between 
 
 PackRat keeps a strict boundary between the server and clients:
 
-- **On the PackRat server (`@quantgebra/packrat-server`)**: The server owns the content-addressed blob stores (`blobs/` and `oci/` under `PACKRAT_DATA_ROOT`), the relational catalog and transaction state (`packrat.db` or `DATABASE_URL`), native wire-protocol endpoints (`/maven/<repo>`, `/npm/main`, `/nuget/main/v3/index.json`, `/pypi/main/simple/`, `/v2/`, and `/artifacts/main`), write-once provenance storage (`PUT /api/provenance`), local and OIDC authentication, path-scoped RBAC, the server-rendered Mustache Web UI, public Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and the read-only Streamable HTTP MCP endpoint (`/mcp`).
-- **On PackRat clients (`@quantgebra/packrat-cli` and standard ecosystem tools)**: Standard package managers (`mvn`, Gradle, `npm`, `pnpm`, `yarn`, `dotnet nuget`, `pip`, `uv`, `twine`, `docker`, `podman`, `oras`, `helm`) install and publish directly over their native HTTP protocols using `pr_...` API keys. The companion `packrat` CLI (storing named server profiles in `~/.packrat/config.yaml` or reading `PACKRAT_API_KEY` from CI secrets) drives explicit multi-file transactions (`start` &rarr; `upload` &rarr; `status` &rarr; `commit` or `cancel`), generates `buildinfo.json` declarations, and attaches GitHub/CI build provenance (`packrat provenance set --github-env`) even when native tools do not carry provenance metadata.
+- **On the PackRat server (`@quantgebra/packrat-server`)**: The server owns the content-addressed blob stores (`blobs/` and `oci/` under `PACKRAT_DATA_ROOT`), the relational catalog, transaction state, and exact resolved dependency index (`packrat.db` or `DATABASE_URL`), native wire-protocol read endpoints (`/maven/<repo>`, `/npm/main`, `/nuget/main/v3/index.json`, `/pypi/main/simple/`, `/v2/`, and `/artifacts/main`), transactional staging routes (`/transactions/<id>/*` and `/v2/transactions/<id>/*`), local and OIDC authentication, path-scoped RBAC, the server-rendered Mustache Web UI, public Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and the read-only Streamable HTTP MCP endpoint (`/mcp`).
+- **On PackRat clients (`@quantgebra/packrat-cli` and standard ecosystem tools)**: Standard package managers (`mvn`, Gradle, `npm`, `pnpm`, `yarn`, `dotnet nuget`, `pip`, `uv`, `twine`, `docker`, `podman`, `oras`, `helm`) install from canonical mounts and publish into open transactions over their native HTTP protocols using `pr_...` API keys. The companion `packrat` CLI (storing named server profiles in `~/.packrat/config.yaml` or reading `PACKRAT_API_KEY` from CI secrets) drives explicit multi-file transactions (`start` &rarr; `upload` &rarr; `update-metadata` &rarr; `status` &rarr; `commit` or `cancel`), generates `buildinfo.json` declarations, and seals GitHub/CI build provenance (`--github-env`) and exact lockfile-resolved runtime dependencies (`--dependencies-file`) atomically at commit time.
 
 *Your packages. Your infrastructure. Atomic publishes with end-to-end provenance.*
 
@@ -101,8 +101,8 @@ PackRat keeps a strict boundary between the server and clients:
 ## Why PackRat
 
 - **Native protocols, zero bespoke wrappers for consumers**: Developers install packages and pull images with unmodified `mvn`, Gradle, `npm`, `pnpm`, `dotnet`, `pip`, `uv`, `docker`, and `helm`.
-- **Atomic multi-file transactions**: Multi-file releases (Maven POM + JAR + sources + checksums, Python wheels + sdists, Generic Artifact bundles) stage inside an isolated transaction and publish together in one commit only after every file and digest validates.
-- **First-class CI provenance across every format**: Even ecosystems whose native push protocols omit CI run links (`docker push`, `npm publish`, `dotnet nuget push`, `twine`) get clickable source repo, commit SHA, and CI workflow run links via `packrat provenance set --github-env` (with automatic fallback to `package.json` `gitHead`/`repository` and OCI image annotations/labels).
+- **Atomic transactions across all six formats**: Every publish (Maven POM + JAR + checksums, npm workspace tarballs, NuGet `.nupkg` archives, Python wheels + sdists, OCI container images & multi-arch Buildx indexes under `/v2/transactions/<id>/<repo>`, and Generic Artifact bundles) stages inside an isolated transaction and becomes visible together in one commit only after every file, manifest, and digest validates.
+- **Sealed CI provenance & lockfile-resolved dependency graph**: Every transaction seals clickable source repo, commit SHA, and CI workflow run links (`--github-env`) alongside exact lockfile-resolved runtime dependencies (`pnpm-lock.yaml`, `uv.lock`, `packages.lock.json`, and flattened Maven POMs), powering clickable internal PackRat dependency links and cross-ecosystem **Used By** blast-radius views.
 - **Single container, single `/data` volume**: Runs unprivileged (`10002:10002` by default, or any host `UID:GID` via `libnss_wrapper`) with read-only root filesystem compatibility and zero mandatory external services.
 
 | Approach | Correctness & operational gaps | Performance vs. PackRat |
@@ -135,7 +135,7 @@ PackRat trades distributed multi-region storage engines for direct local-disk si
 | **Transaction** | A 24-hour isolated staging area (`POST /transactions` &rarr; `/transactions/<id>/...`) owned by the opening API key identity. Staged files remain invisible to consumers until `POST /transactions/<id>/commit` atomically validates and publishes them. |
 | **Content-Addressed Blob (CAS)** | Immutable on-disk storage keyed by SHA-256 digest. Identical bytes uploaded across tags or repositories are stored once; soft-deleting an unused OCI repository removes its pointer rows while leaving shared CAS blobs intact. |
 | **Sealed Version vs. OCI Tag** | Published catalog package versions (Maven, npm, NuGet, PyPI, Generic Artifacts) and OCI `sha256:...` manifests are immutable (`409 version_exists` on duplicate publish). OCI tags (such as `latest` or `main`) are mutable pointers to immutable manifests, consolidated by digest in the UI. |
-| **Build Provenance** | Validated `githubRepo`, `githubCommit`, `buildUrl`, and `buildLabel` metadata recorded at transaction publish time or write-once post-publish via `PUT /api/provenance` (`packrat provenance set`), rendered as clickable links in every UI and `/mcp` response. |
+| **Build Provenance & Resolved Dependencies** | Validated `githubRepo`, `githubCommit`, `buildUrl`, `buildLabel`, and exact lockfile-resolved `dependencies` recorded inside the open transaction (`POST /transactions` or `PATCH /transactions/<id>/metadata`) and permanently sealed on commit, rendered as clickable links and **Used By** tables in every UI and `/mcp` response. |
 | **Service Account & Key Ceiling** | Non-interactive identities (`service:<username>`) own CI API keys (`pr_...`), while human users mint personal `pr_...` keys with an optional **read-only ceiling** that strips publish capabilities for safe workstation and LLM agent use. |
 | **Publish Role & Grant Rule** | Server-maintained roles (`publish:all`, `publish:maven:releases`, `publish:oci:main`, etc.) grant whole-repository write access, while custom roles carry path-prefix rules (e.g. `publish` on `/oci/main/platform`) and OIDC group mappings. |
 
@@ -144,15 +144,15 @@ PackRat trades distributed multi-region storage engines for direct local-disk si
 ### Multi-format native package registries
 - **Maven (`/maven/<repository>`)**: Default `releases` repository plus administrator-created repositories; validates `.sha1`/`.md5`/`.sha256`/`.sha512` checksums against real bytes on commit and generates `maven-metadata.xml` dynamically.
 - **npm (`/npm/main`)**: Scoped (`@org/pkg`) and unscoped packages; extracts `package.json` and `gitHead`/`repository` provenance directly from publish payloads and `.tgz` tarballs, computing `shasum` (SHA-1) and Subresource Integrity (`sha512-...`) server-side.
-- **NuGet v3 (`/nuget/main/v3/index.json`)**: Service index, registration leaves, flat-container downloads, search query endpoint, and `dotnet nuget push` (`PUT /nuget/main/api/v2/package` or transactional staging).
+- **NuGet v3 (`/nuget/main/v3/index.json`)**: Service index, registration leaves, flat-container downloads, search query endpoint, and transactional `dotnet nuget push` (`/transactions/<id>/nuget/main/v3/index.json`).
 - **PyPI (`/pypi/main/simple/`)**: PEP 503 simple repository index for `pip` and `uv`, transactional wheel/sdist upload via `twine` or `packrat pypi upload`, and PEP 592 release withdrawal (`data-yanked`) with mandatory reason tracking.
-- **OCI Distribution v1.1 (`/v2/`)**: Chunked and monolithic resumable blob uploads, multi-architecture image indexes, Helm charts, ORAS artifacts, `Range` blob reads, digest-consolidated tag UI, OCI label/annotation provenance extraction, and safe zero-pull repository soft-deletion (`DELETE /api/oci/repositories/<name>`).
+- **OCI Distribution v1.1 (`/v2/`)**: Transactional OCI staging (`/v2/transactions/<id>/<repo>`), chunked and monolithic resumable blob uploads, multi-architecture image indexes, Helm charts, ORAS artifacts, `Range` blob reads, digest-consolidated tag UI, OCI label/annotation provenance extraction, and safe zero-pull repository soft-deletion (`DELETE /api/oci/repositories/<name>`).
 - **Generic Artifacts (`/artifacts/main`)**: Versioned multi-file bundles verified against a `packrat.v1.buildinfo` SHA-256 manifest, downloadable individually or streamed as `<version>.zip`.
 
-### Atomic transactions & verifiable CI provenance
-- Explicit caller-driven transaction lifecycle (`start`, `upload`, `update-metadata`, `status`, `commit`, `cancel`) where no command implicitly triggers another step.
-- Automatic GitHub Actions environment detection (`--github-env`) populating repository URL, commit SHA, workflow run URL, and `<Workflow> #<RunNumber>` build label.
-- Write-once post-publish provenance API (`PUT /api/provenance` / `packrat provenance set`) enforcing scoped publish permissions for CI keys (`409 provenance_already_set` on non-admin overwrite) while allowing administrators to correct metadata.
+### Atomic transactions, verifiable CI provenance & resolved dependencies
+- Explicit caller-driven transaction lifecycle (`start`, `upload`, `update-metadata`, `status`, `commit`, `cancel`) across all six formats where bare non-transactional pushes are rejected and no command implicitly triggers another step.
+- Automatic GitHub Actions environment detection (`--github-env`) populating repository URL, commit SHA, workflow run URL, and `<Workflow> #<RunNumber>` build label inside the open transaction.
+- Exact resolved runtime dependency indexing (`--dependencies-file` / `artifact_dependencies`, plus automatic Maven flattened-POM extraction) linking internal dependencies directly to their PackRat release pages and tracking reverse **Used By** dependents across libraries and OCI images.
 
 ### Identity, OIDC SSO, and path-scoped RBAC
 - Local password authentication (with one-time invite and reset links via `packrat-server auth`) alongside multiple OpenID Connect (Authorization Code + PKCE) providers configured in the browser at `/admin/auth`.
@@ -189,8 +189,9 @@ PackRat ships a stateless **Streamable HTTP MCP endpoint** at `/mcp` where every
 | `search_packages` | Search packages and OCI repositories across all enabled formats by coordinate, version, or description. |
 | `list_packages` | List packages within one mount (e.g. `/maven/releases`, `/npm/main`, `/oci/main`) with download totals. |
 | `list_package_versions` | List published versions or OCI tags/manifests of a package with timestamps, downloads, and `source` provenance. |
-| `get_package_version` | Inspect full version metadata, per-file SHA-256 hashes and sizes, dependencies, OCI descriptors, and provenance. |
-| `get_transaction` | Inspect an upload transaction's status, owner label, timestamps, provenance, and staged/committed files. |
+| `get_package_version` | Inspect full version metadata, per-file SHA-256 hashes and sizes, resolved dependencies, reverse `usedBy` dependents, OCI descriptors, and provenance. |
+| `find_dependents` | Find every published library version and OCI container image across PackRat that depends on a given package (and optional exact version). |
+| `get_transaction` | Inspect an upload transaction's status, owner label, timestamps, provenance, dependency bundles, and staged/committed files. |
 
 ### Connecting an MCP client
 
@@ -301,7 +302,7 @@ npx @quantgebra/packrat-skills install
    packrat transaction commit "$TX_ID"
    ```
 
-   *(In GitHub Actions, replace the four `--github-*` / `--build-*` flags with `--github-env`, and use `packrat provenance set --format <oci|npm|nuget|pypi|maven|artifacts> --package <name> --version <ver> --github-env` after native `docker push`, `npm publish`, or `dotnet nuget push` steps.)*
+   *(In GitHub Actions, replace the four `--github-*` / `--build-*` flags with `--github-env`, stage native pushes against `/transactions/$TX_ID/<mount>` or `<oci-host>/transactions/$TX_ID/<repo>:<tag>`, optionally attach lockfile dependencies with `packrat transaction update-metadata "$TX_ID" --dependencies-file deps.json`, and run `packrat transaction commit "$TX_ID"`.)*
 
 4. **Consume artifacts from the CLI or native package managers**:
 
@@ -380,14 +381,14 @@ packrat/
 ├── packrat-server/             # @quantgebra/packrat-server — Express 5 server, UI, protocols, RBAC, and /mcp
 │   ├── docs/                   # Sign-in, Maven transactional deploy, npm, PyPI, and OCI protocol guides
 │   ├── src/
-│   │   ├── core/               # Auth/RBAC, audit log, catalog, blob store, download stats, and transactions
+│   │   ├── core/               # Auth/RBAC, audit log, catalog, blob store, dependencies, stats, and transactions
 │   │   ├── modules/            # Format modules: maven, npm, nuget, pypi, oci, and artifacts
-│   │   ├── server/             # PackRatServer composition root and write-once ProvenanceService
-│   │   └── http/               # Express routers, Mustache page controllers, /api/provenance, Skills, and /mcp
+│   │   ├── server/             # PackRatServer composition root and background lifecycle wiring
+│   │   └── http/               # Express routers, Mustache page controllers, transactions, Skills, and /mcp
 │   ├── ui/                     # Mustache templates (views/) and static workbench styles/scripts (public/)
 │   └── tests/                  # Vitest behavior & protocol integration suites (SQLite & PostgreSQL)
 ├── packrat-cli/                # @quantgebra/packrat-cli — `packrat` command-line client
-│   ├── src/                    # Multi-profile config, transaction commands, provenance set, buildinfo, Maven, PyPI
+│   ├── src/                    # Multi-profile config, transaction commands, provenance flags, buildinfo, Maven, PyPI
 │   └── tests/                  # CLI subprocess and live-server integration tests
 ├── packrat-skills/             # @quantgebra/packrat-skills — bundled LLM agent skills & local installer
 │   ├── skills/                 # packrat-packages and packrat-server SKILL.md + progressive references
@@ -401,7 +402,7 @@ packrat/
 | Directory | Published npm Package | CLI Binary | Purpose |
 | :--- | :--- | :--- | :--- |
 | [`packrat-server/`](./packrat-server/README.md) | `@quantgebra/packrat-server` | `packrat-server` | Multi-format artifact repository server, Mustache Web UI, `/mcp` endpoint, and `packrat-server auth` recovery CLI. |
-| [`packrat-cli/`](./packrat-cli/README.md) | `@quantgebra/packrat-cli` | `packrat` | Multi-profile CLI for API key verification (`whoami`), upload transactions, `provenance set`, `buildinfo`, Maven settings, PyPI uploads/withdrawals, and generic artifact downloads. |
+| [`packrat-cli/`](./packrat-cli/README.md) | `@quantgebra/packrat-cli` | `packrat` | Multi-profile CLI for API key verification (`whoami`), upload transactions, provenance & dependency metadata, `buildinfo`, Maven settings, PyPI uploads/withdrawals, and generic artifact downloads. |
 | [`packrat-skills/`](./packrat-skills/README.md) | `@quantgebra/packrat-skills` | `packrat-skills` | Official LLM agent skills (`packrat-packages` and `packrat-server`) served by PackRat and installable locally. |
 
 ## Technology Stack
@@ -502,7 +503,7 @@ PackRat is currently in **active pre-1.0 development (`0.1.0`)** and runs in dai
 * [x] OCI Distribution Spec v1.1 container & artifact registry with consolidated tag UI and safe soft-deletion
 * [x] Local accounts, OIDC Authorization Code + PKCE SSO, path-scoped RBAC, service accounts, and read-only API key ceilings
 * [x] Public Agent Skills Discovery (`/.well-known/agent-skills`) and stateless read-only Streamable HTTP `/mcp` server
-* [x] End-to-end GitHub & CI build provenance links across all six 3-level package UIs, `/mcp`, transactions, and `packrat provenance set`
+* [x] End-to-end transactional GitHub & CI build provenance links and exact lockfile-resolved dependency graphs across all six 3-level package UIs and `/mcp`
 * [ ] Repository lifecycle schemes (`dev -> stage -> prod`), uniform `stage--<tag>` URL filtering across all six formats, and build-dependency provenance ([design plan](./docs/lifecycle-stages-plan.md))
 * [ ] Configurable retention policies and scheduled garbage collection for untagged OCI manifests and unreferenced CAS blobs
 * [ ] Webhook and outbound event notifications on committed releases, promotions, and OCI tag updates

@@ -196,6 +196,7 @@ describe("Streamable HTTP MCP endpoint (/mcp)", () => {
             "list_packages",
             "list_package_versions",
             "get_package_version",
+            "find_dependents",
             "get_transaction",
         ]);
         expect(listedTools.every((tool) => tool.annotations.readOnlyHint)).toBe(true);
@@ -264,10 +265,19 @@ describe("Streamable HTTP MCP endpoint (/mcp)", () => {
                 description: "Browser telemetry exporter",
             }),
         );
+        const npmTxn: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send({})
+            .expect(201);
         await request(testServer.app)
-            .put("/npm/main/@quant%2ftelemetry-web")
+            .put(`/transactions/${npmTxn.body.id}/npm/main/@quant%2ftelemetry-web`)
             .set("Authorization", `Bearer ${uploadKey}`)
             .send(npmTestPackage.publishDocument(npmManifest, npmTarball))
+            .expect(200);
+        await request(testServer.app)
+            .post(`/transactions/${npmTxn.body.id}/commit`)
+            .set("Authorization", `Bearer ${uploadKey}`)
             .expect(200);
 
         await new GenericPackage(
@@ -284,11 +294,20 @@ describe("Streamable HTTP MCP endpoint (/mcp)", () => {
             new NugetManifest("Telemetry.Core", "1.1.0", ".NET telemetry primitives", "quant"),
             [new ArtifactFile("lib/net8.0/Telemetry.Core.dll", Buffer.from("dll-bytes"))],
         ).toBuffer();
+        const nugetTxn: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .set("X-NuGet-ApiKey", uploadKey)
+            .send({})
+            .expect(201);
         await request(testServer.app)
-            .put("/nuget/main/api/v2/package")
+            .put(`/transactions/${nugetTxn.body.id}/nuget/main/api/v2/package`)
             .set("X-NuGet-ApiKey", uploadKey)
             .attach("package", nugetBytes, "telemetry.core.1.1.0.nupkg")
             .expect(201);
+        await request(testServer.app)
+            .post(`/transactions/${nugetTxn.body.id}/commit`)
+            .set("X-NuGet-ApiKey", uploadKey)
+            .expect(200);
 
         const startedPypiTxn: request.Response = await request(testServer.app)
             .post("/transactions")
@@ -313,10 +332,16 @@ describe("Streamable HTTP MCP endpoint (/mcp)", () => {
             .send({reason: "Use 0.5.1 instead"})
             .expect(200);
 
+        const ociTxn: request.Response = await request(testServer.app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .send({})
+            .expect(201);
+        const ociTxnId: string = (ociTxn.body as {id: string}).id;
         const ociConfigBytes: Buffer = Buffer.from('{"architecture":"amd64","os":"linux"}');
         const ociConfigDigest: OciDigest = OciDigest.fromBytes(ociConfigBytes);
         const startedOciUpload: request.Response = await request(testServer.app)
-            .post("/v2/platform/telemetry/blobs/uploads/")
+            .post(`/v2/transactions/${ociTxnId}/platform/telemetry/blobs/uploads/`)
             .auth("token", uploadKey)
             .expect(202);
         await request(testServer.app)
@@ -348,11 +373,15 @@ describe("Streamable HTTP MCP endpoint (/mcp)", () => {
         const ociManifestBytes: Buffer = Buffer.from(JSON.stringify(ociManifestDoc));
         const ociManifestDigest: string = OciDigest.fromBytes(ociManifestBytes).value;
         await request(testServer.app)
-            .put("/v2/platform/telemetry/manifests/1.0.0")
+            .put(`/v2/transactions/${ociTxnId}/platform/telemetry/manifests/1.0.0`)
             .auth("token", uploadKey)
             .set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
             .send(ociManifestBytes.toString("utf8"))
             .expect(201);
+        await request(testServer.app)
+            .post(`/transactions/${ociTxnId}/commit`)
+            .set("Authorization", `Bearer ${uploadKey}`)
+            .expect(200);
 
         // 1. get_server_info
         const infoPayload: ToolResultPayload = await callMcpTool(testServer, personalKey, "get_server_info");

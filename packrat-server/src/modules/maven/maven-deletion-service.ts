@@ -4,6 +4,7 @@ import {CatalogFileEntity} from "@/core/catalog/catalog-file-entity";
 import {CatalogPackageEntity} from "@/core/catalog/catalog-package-entity";
 import {CatalogSequenceEntity} from "@/core/catalog/catalog-sequence-entity";
 import {CatalogVersionEntity} from "@/core/catalog/catalog-version-entity";
+import {ArtifactDependencyEntity} from "@/core/dependencies/artifact-dependency-entity";
 import {RepositoryEntity} from "@/core/namespace/repository-entity";
 import {DownloadCountEntity} from "@/core/stats/download-count-entity";
 import {MavenCoordinates} from "@/modules/maven/maven-coordinates";
@@ -110,6 +111,13 @@ export class MavenDeletionService {
             file.delete(entityManager);
         }
         for (const selectedVersion of selectedVersions) {
+            await ArtifactDependencyEntity.deleteForArtifactVersion(
+                entityManager,
+                releases.mount.path,
+                "maven",
+                `${artifact.groupId}:${artifact.artifactId}`,
+                selectedVersion.version,
+            );
             selectedVersion.delete(entityManager);
         }
         for (const count of selectedCounts) {

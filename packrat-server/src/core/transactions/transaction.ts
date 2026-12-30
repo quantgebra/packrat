@@ -4,6 +4,8 @@
 import * as crypto from "node:crypto";
 import * as z from "zod";
 import {UniqueConstraintViolationException} from "@mikro-orm/core";
+import {ArtifactDependencyEntity, StagedDependencyBundleSchema} from "@/core/dependencies/artifact-dependency-entity";
+import type {StagedDependencyBundle} from "@/core/dependencies/artifact-dependency-entity";
 import {Mount} from "@/core/namespace/mount";
 
 // =====================================================================================================================
@@ -137,6 +139,7 @@ export class Transaction {
         expiresAt: z.iso.datetime(),
         committedAt: z.iso.datetime().optional(),
         source: Transaction.sourceSchema,
+        dependencies: z.array(StagedDependencyBundleSchema).optional(),
         files: z.array(Transaction.fileSchema),
     });
 
@@ -199,9 +202,30 @@ export class Transaction {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // return a detached copy of per-artifact resolved dependency bundles staged on this transaction.
+    get dependencies(): StagedDependencyBundle[] {
+        const current: StagedDependencyBundle[] = this.record.dependencies ?? [];
+        const result: StagedDependencyBundle[] = current.map((bundle) => structuredClone(bundle));
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // return a copy of accepted file reports; callers cannot edit internal state.
     get files(): TransactionFile[] {
         return this.record.files.map((file) => structuredClone(file));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // return a detached Transaction view combining catalog-staged files with virtual files from TransactionParticipants.
+    withParticipantFiles(participantFiles: TransactionFile[]): Transaction {
+        let result: Transaction = this;
+        if (participantFiles.length > 0) {
+            result = new Transaction({
+                ...this.toJSON(),
+                files: [...this.files, ...participantFiles],
+            });
+        }
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -259,6 +283,24 @@ export class Transaction {
             ...this.record.source,
             ...source,
         });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // replace the staged per-artifact resolved dependency bundles while the transaction is open, deduplicating by
+    // mount+package+version within the supplied array (passing [] clears previously staged bundles).
+    updateDependencies(bundles: StagedDependencyBundle[]): void {
+        this.requireOpen();
+        const byTargetKey: Map<string, StagedDependencyBundle> = new Map();
+        for (const incoming of bundles) {
+            const parsed: StagedDependencyBundle = StagedDependencyBundleSchema.parse(incoming);
+            byTargetKey.set(ArtifactDependencyEntity.bundleTargetKey(parsed), parsed);
+        }
+        if (byTargetKey.size > 0) {
+            this.record.dependencies = [...byTargetKey.values()];
+        }
+        else {
+            delete this.record.dependencies;
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------

@@ -59,10 +59,12 @@
 
 <div class="pkg-tabs">
     <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-files" checked>
+    <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-dependencies">
     <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-buildinfo">
     <input class="tab-radio" type="radio" name="pkg-tab" id="pkg-tab-metadata">
     <div class="tabs">
         <label for="pkg-tab-files">Files &amp; Checksums <span class="tab-count">{{fileCount}}</span></label>
+        <label for="pkg-tab-dependencies">Dependencies <span class="tab-count">{{dependencyDossier.resolvedDependencyCount}}</span></label>
         <label for="pkg-tab-buildinfo">Build Info</label>
         <label for="pkg-tab-metadata">Metadata &amp; Provenance</label>
     </div>
@@ -94,6 +96,71 @@
         </div>
         {{/files.length}}
         {{^files.length}}<p class="package-empty">No files published in this version.</p>{{/files.length}}
+    </div>
+    <div class="tab-panel tab-dependencies">
+        {{#dependencyDossier.hasResolvedDependencies}}
+        <div class="table-surface">
+            <div class="table-card-header">
+                <h2>Resolved Build Dependencies ({{dependencyDossier.directResolvedCount}} direct &middot; {{dependencyDossier.transitiveResolvedCount}} transitive)</h2>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Package</th>
+                        <th>Ecosystem</th>
+                        <th>Resolved Version</th>
+                        <th>Relation</th>
+                        <th>Integrity</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#dependencyDossier.resolvedDependencies}}
+                    <tr>
+                        <td class="mono-strong">
+                            {{#isInternal}}<a class="pkg-link" href="{{internalUrl}}">{{name}}</a> <span class="badge cyan">PackRat</span>{{/isInternal}}
+                            {{^isInternal}}{{name}}{{/isInternal}}
+                        </td>
+                        <td><span class="badge tag">{{ecosystem}}</span></td>
+                        <td class="mono-small">{{version}}</td>
+                        <td><span class="badge {{#isDirect}}success{{/isDirect}}{{^isDirect}}tag{{/isDirect}}">{{relationLabel}}</span></td>
+                        <td class="nowrap-cell">
+                            {{#integrity}}<span class="inline-flex-cell"><code title="{{integrity}}">{{shortIntegrity}}</code> <button class="button small" type="button" data-copy-text="{{integrity}}">Copy</button></span>{{/integrity}}
+                            {{^integrity}}<span class="package-muted">&mdash;</span>{{/integrity}}
+                        </td>
+                    </tr>
+                    {{/dependencyDossier.resolvedDependencies}}
+                </tbody>
+            </table>
+        </div>
+        {{/dependencyDossier.hasResolvedDependencies}}
+        {{^dependencyDossier.hasResolvedDependencies}}
+        <p class="package-empty">No resolved dependencies were attached to this bundle's publish transaction.</p>
+        {{/dependencyDossier.hasResolvedDependencies}}
+        {{#dependencyDossier.hasUsedBy}}
+        <div class="table-surface">
+            <div class="table-card-header"><h2>Used By in PackRat ({{dependencyDossier.usedByCount}})</h2></div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Dependent Artifact</th>
+                        <th>Version</th>
+                        <th>Repository</th>
+                        <th>Relation</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{#dependencyDossier.usedBy}}
+                    <tr>
+                        <td class="mono-strong"><a class="pkg-link" href="{{browseUrl}}">{{packageName}}</a></td>
+                        <td class="mono-small"><code>{{displayVersion}}</code></td>
+                        <td><code>{{mountPath}}</code></td>
+                        <td><span class="badge {{#isDirect}}success{{/isDirect}}{{^isDirect}}tag{{/isDirect}}">{{relationLabel}}</span></td>
+                    </tr>
+                    {{/dependencyDossier.usedBy}}
+                </tbody>
+            </table>
+        </div>
+        {{/dependencyDossier.hasUsedBy}}
     </div>
     <div class="tab-panel tab-buildinfo">
         <div class="card">

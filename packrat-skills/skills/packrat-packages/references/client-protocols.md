@@ -2,6 +2,8 @@
 
 Replace `https://packrat.example` with your PackRat server origin. Use a **personal API key** (`/account/keys`, optionally with a **read-only ceiling**) on developer workstations for read/download access, and an API key issued for a **service account** (`/admin/users` + `/account/keys/new`) with the appropriate `publish:<module>:<repository>` role in CI pipelines for publishing.
 
+All six package formats publish exclusively through an open transaction (`packrat transaction start` &rarr; stage via native tool &rarr; optional `update-metadata --dependencies-file` &rarr; `packrat transaction commit`). Bare pushes directly to canonical read endpoints (`/npm/main`, `/nuget/main/api/v2/package`, `/v2/<repo>`) are rejected with HTTP `405`.
+
 ---
 
 ## 1. Maven (`/maven/<repository>`, default `/maven/releases`)
@@ -55,9 +57,9 @@ repositories {
 }
 ```
 
-### Transactional Maven CI Deploy (Recommended)
+### Transactional Maven CI Deploy
 
-Maven deploys multiple files (`.pom`, `.jar`, `-sources.jar`, `.sha1`, `.md5`, `.sha256`, `.sha512`) one `PUT` at a time. Deploying into a transaction URL stages every file and verifies all checksums atomically on commit:
+Maven deploys multiple files (`.pom`, `.jar`, `-sources.jar`, `.sha1`, `.md5`, `.sha256`, `.sha512`) one `PUT` at a time. Deploying into a transaction URL stages every file, verifies all checksums atomically on commit, and automatically indexes concrete non-test dependencies from the deployed `.pom`:
 
 ```bash
 TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
@@ -78,7 +80,7 @@ packrat --server https://packrat.example transaction commit "$TXN_ID"
 
 ## 2. npm (`/npm/main`)
 
-### Consuming & publishing (`.npmrc`)
+### Consuming packages (`.npmrc`)
 
 For all packages or for a specific scope (`@myorg`):
 
@@ -89,19 +91,27 @@ For all packages or for a specific scope (`@myorg`):
 always-auth=true
 ```
 
-### Publishing from CI
+### Transactional npm / pnpm Publishing from CI
+
+Open a transaction, point `npm publish` at `/transactions/$TXN_ID/npm/main/` (supplying `_authToken` for the transaction registry path), optionally attach resolved lockfile dependencies, and commit:
 
 ```bash
-npm publish --registry https://packrat.example/npm/main/
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
+TXN_REGISTRY="https://packrat.example/transactions/$TXN_ID/npm/main/"
+TXN_AUTH_KEY="${TXN_REGISTRY#https:}:_authToken"
 
-# Attach source repo, commit, and CI build run links to the published npm version:
-packrat --server https://packrat.example provenance set \
-  --format npm \
-  --package "@myorg/my-pkg" \
-  --version "1.4.0" \
-  --github-env
+npm publish \
+  --registry "$TXN_REGISTRY" \
+  "--${TXN_AUTH_KEY}=${PACKRAT_API_KEY}"
+
+# Optional: attach exact resolved runtime dependencies from pnpm-lock.yaml / package-lock.json
+# packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
+#   --dependencies-file resolved-dependencies.json
+
+packrat --server https://packrat.example transaction commit "$TXN_ID"
 ```
 
+- Multi-package monorepos stage every workspace package into the same `$TXN_ID` and publish them together in one atomic `commit`.
 - PackRat extracts `package.json` directly from the uploaded `.tgz` archive (ignoring untrusted outer metadata claims) and computes `shasum` (SHA-1) and `integrity` (`sha512-...`) from the real bytes.
 - Published versions are sealed and cannot be overwritten.
 
@@ -119,24 +129,23 @@ dotnet nuget add source "https://packrat.example/nuget/main/v3/index.json" \
   --store-password-in-clear-text
 ```
 
-### Push `.nupkg` from CI
+### Transactional `.nupkg` Push from CI
+
+The canonical `/nuget/main/v3/index.json` service index is read-only. To publish one or more `.nupkg` files atomically with GitHub provenance (and optional `packages.lock.json` resolved dependencies), push against the transaction's NuGet v3 index `/transactions/$TXN_ID/nuget/main/v3/index.json`:
 
 ```bash
-# Direct v3 push (creates and commits a single-package transaction under the hood):
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
+
 dotnet nuget push artifacts/*.nupkg \
-  --source "https://packrat.example/nuget/main/v3/index.json" \
-  --api-key "$PACKRAT_API_KEY" \
-  --skip-duplicate
+  --source "https://packrat.example/transactions/$TXN_ID/nuget/main/v3/index.json" \
+  --api-key "$PACKRAT_API_KEY"
 
-# Attach GitHub source, commit, and CI build run provenance after direct push:
-packrat --server https://packrat.example provenance set \
-  --format nuget \
-  --package "MyOrg.MyPackage" \
-  --version "1.4.0" \
-  --github-env
+# Optional: attach resolved dependencies from packages.lock.json
+# packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
+#   --dependencies-file resolved-dependencies.json
+
+packrat --server https://packrat.example transaction commit "$TXN_ID"
 ```
-
-To group multiple `.nupkg` files with GitHub provenance into one atomic commit, push to `https://packrat.example/transactions/$TXN_ID/nuget/main/api/v2/package` (or `.../v3/index.json`) and then run `packrat transaction commit "$TXN_ID"`.
 
 ---
 
@@ -157,7 +166,7 @@ pip install \
 
 ### Publishing wheels & sdists transactionally
 
-Build distributions (`python -m build`), then stage all wheels and the `.tar.gz` sdist in a single transaction before committing:
+Build distributions (`python -m build` or `uv build`), stage all wheels and the `.tar.gz` sdist in a single transaction, optionally attach resolved `uv.lock` dependencies, and commit:
 
 ```bash
 TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
@@ -165,15 +174,17 @@ TXN_ID=$(packrat --server https://packrat.example transaction start --github-env
 # Runs twine against /transactions/$TXN_ID/pypi/main/ without committing automatically:
 packrat --server https://packrat.example pypi upload "$TXN_ID" dist/*.whl dist/*.tar.gz
 
+# Optional: attach resolved runtime dependencies from uv.lock
+# packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
+#   --dependencies-file resolved-dependencies.json
+
 # Validate metadata and publish all files together:
 packrat --server https://packrat.example transaction commit "$TXN_ID"
 ```
 
-*(Note: Python uploads always stage into an open transaction at `/transactions/$TXN_ID/pypi/main/`—direct Twine uploads without a transaction ID are not accepted.)*
-
 ### Withdrawing (Yanking) a defective Python version
 
-Withdrawing sets PEP 592 `data-yanked` on the simple index so `pip` avoids selecting the version unless pinned explicitly, while keeping existing files downloadable:
+Withdrawing sets PEP 592 `data-yanked` on the simple index so `pip` and `uv` avoid selecting the version unless pinned explicitly, while keeping existing files downloadable:
 
 ```bash
 packrat --server https://packrat.example pypi withdraw my-package 1.2.0 \
@@ -184,30 +195,39 @@ packrat --server https://packrat.example pypi withdraw my-package 1.2.0 \
 
 ## 5. OCI Container Images & Artifacts (`/v2/`, publish role `publish:oci:main` / scope `/oci/main`)
 
-OCI clients talk to the host root (`/v2/`). Ensure the service account (or user) owning the CI API key holds `publish:oci:main` (or `publish:all`, or a custom publish rule covering `/oci/main/<subpath>`).
+OCI clients talk to `/v2/`. Ensure the service account (or user) owning the CI API key holds `publish:oci:main` (or `publish:all`, or a custom publish rule covering `/oci/main/<subpath>`).
+
+Pushes stage under the reserved `transactions/<txnId>/` repository prefix (`<oci-host>/transactions/<txnId>/<repository>:<tag>`). Inside the open transaction, Docker / Buildx / ORAS / Helm can freely push blobs, mount already-committed blobs from `<repository>` or sibling repositories, push multi-arch child manifests and image indexes, and read staged manifests/blobs back before commit. Nothing appears on `<oci-host>/<repository>` until `packrat transaction commit` promotes the staged blobs, manifests (stamped with the transaction's provenance), tags, and resolved dependencies atomically:
 
 ```bash
-# Authenticate Docker, Podman, ORAS, or Helm:
+# Authenticate Docker, Podman, ORAS, or Helm against the registry host:
 echo "$PACKRAT_API_KEY" | docker login packrat.example -u packrat --password-stdin
 
-# Build, tag, and push an image:
-docker build -t packrat.example/platform/worker:1.4.0 .
-docker push packrat.example/platform/worker:1.4.0
+# 1. Start a transaction carrying GitHub provenance:
+TXN_ID=$(packrat --server https://packrat.example transaction start --github-env)
 
-# Record clickable GitHub source, commit, and CI workflow run links on the pushed manifest:
-packrat --server https://packrat.example provenance set \
-  --format oci \
-  --package platform/worker \
-  --version 1.4.0 \
-  --github-env
+# 2. Build and push one or more tags (or multi-arch Buildx indexes) into transactions/$TXN_ID/<repo>:
+docker build \
+  -t "packrat.example/transactions/$TXN_ID/platform/worker:1.4.0" \
+  -t "packrat.example/transactions/$TXN_ID/platform/worker:main" \
+  .
+docker push "packrat.example/transactions/$TXN_ID/platform/worker:1.4.0"
+docker push "packrat.example/transactions/$TXN_ID/platform/worker:main"
 
-# Pull by mutable tag or immutable digest:
+# 3. Optional: attach exact resolved runtime dependencies baked into the image (pnpm-lock.yaml / uv.lock / packages.lock.json):
+# packrat --server https://packrat.example transaction update-metadata "$TXN_ID" \
+#   --dependencies-file resolved-dependencies.json
+
+# 4. Atomically promote staged blobs, manifests, tags, provenance, and dependencies into platform/worker:
+packrat --server https://packrat.example transaction commit "$TXN_ID"
+
+# Pull from the canonical repository by mutable tag or immutable digest:
 docker pull packrat.example/platform/worker:1.4.0
 docker pull packrat.example/platform/worker@sha256:...
 
-# Push arbitrary OCI artifacts or Helm charts:
-helm push my-chart-0.3.0.tgz oci://packrat.example/charts
-oras push packrat.example/bundles/policy:1.0.0 ./policy.wasm:application/wasm
+# Push arbitrary OCI artifacts or Helm charts transactionally:
+helm push my-chart-0.3.0.tgz "oci://packrat.example/transactions/$TXN_ID/charts"
+oras push "packrat.example/transactions/$TXN_ID/bundles/policy:1.0.0" ./policy.wasm:application/wasm
 
 # Soft-delete an unused OCI repository (requires 0 recorded pulls; leaves shared CAS blobs intact):
 curl -fsSL -X DELETE \

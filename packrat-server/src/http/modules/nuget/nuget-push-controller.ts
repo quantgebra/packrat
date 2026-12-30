@@ -1,8 +1,10 @@
-// this accepts NuGet package pushes from authenticated package clients. Each push is one transaction of uploads opened,
-// written and committed in the request's database transaction, with the same rules as any other upload; each push is recorded in the audit log.
+// this accepts NuGet package pushes into an open transaction (/transactions/:id/nuget/main/api/v2/package) and
+// refuses direct bare pushes to /nuget/main/api/v2/package so every NuGet publish enters through an explicit
+// transaction.
 
 import * as express from "express";
 import {ExpressRequestFacts} from "@/http/audit/express-request-facts";
+import * as routeParams from "@/http/route-params";
 import {NugetPackage} from "@/modules/nuget/nuget-package";
 import multer from "multer";
 import {NextFunction, Request, RequestHandler, Response} from "express";
@@ -11,13 +13,13 @@ import type {AuthController} from "@/http/auth/auth-controller";
 import {NugetModule} from "@/modules/nuget/nuget-module";
 import type {TransactionService} from "@/core/transactions/transaction-service";
 import type {IncomingFile} from "@/core/transactions/transaction-publisher";
-import {TransactionError, Transaction} from "@/core/transactions/transaction";
+import {TransactionError} from "@/core/transactions/transaction";
 import type {Actor} from "@/core/auth/actor";
 import type {EntityManager} from "@mikro-orm/sql";
 import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityManagers.js";
 
 // =====================================================================================================================
-// this accepts NuGet package pushes from authenticated package clients.
+// this stages NuGet package pushes from authenticated package clients into an open transaction.
 export class NugetPushController {
 
     // =================================================================================================================
@@ -25,6 +27,22 @@ export class NugetPushController {
     // =================================================================================================================
     // largest accepted package upload; bigger pushes are rejected before parsing.
     private static readonly MAXIMUM_PACKAGE_BYTES: number = 100 * 1024 * 1024;
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // the message NuGet clients show for a refused push.
+    private static refusal(code: string, nugetPackage: NugetPackage): string {
+        let result: string = "The package was not staged";
+        if (code === "version_exists") {
+            result = `A package with id ${nugetPackage.manifest.id} and version ${nugetPackage.manifest.version} already exists`;
+        }
+        else if (code === "upload_forbidden") {
+            result = "This key may not publish this package";
+        }
+        else if (code === "invalid_package" || code === "invalid_file_name") {
+            result = "The package id or version is not allowed";
+        }
+        return result;
+    }
 
     // =================================================================================================================
     // INSTANCE
@@ -48,11 +66,46 @@ export class NugetPushController {
 
     // -----------------------------------------------------------------------------------------------------------------
     // keep the supplied audit service, transaction service and auth controller together for this nuget push controller.
-    constructor(entityManager: EntityManager, auditService: AuditService, transactionService: TransactionService, authController: AuthController) {
+    constructor(
+        entityManager: EntityManager,
+        auditService: AuditService,
+        transactionService: TransactionService,
+        authController: AuthController,
+    ) {
         this.entityManager = entityManager;
         this.auditService = auditService;
         this.transactionService = transactionService;
         this.authController = authController;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // refuse direct bare pushes on the canonical read-only /nuget/main mount.
+    createRouter(): express.Router {
+        const result: express.Router = express.Router();
+        result.put(
+            "/api/v2/package",
+            this.authController.requirePackageActor.bind(this.authController),
+            this.refuseDirectPush.bind(this),
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // connect the transactional NuGet package-staging endpoint (/transactions/:id/nuget/main/api/v2/package).
+    transactionRouter(): express.Router {
+        const result: express.Router = express.Router();
+        result.put(
+            `/transactions/:id${NugetModule.mount.path}/api/v2/package`,
+            this.authController.requirePackageActor.bind(this.authController),
+            express.raw({
+                type: "application/octet-stream",
+                limit: NugetPushController.MAXIMUM_PACKAGE_BYTES,
+            }),
+            this.multipart,
+            this.endpoint(this.stagePackage),
+            this.pushError.bind(this),
+        );
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -61,6 +114,16 @@ export class NugetPushController {
         return (req: Request, res: Response, next: NextFunction): void => {
             void handler.call(this, req, res).catch((error: unknown) => next(error));
         };
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // reject direct bare pushes to /nuget/main/api/v2/package with a clear instruction to use a transaction URL.
+    private refuseDirectPush(req: Request, res: Response): void {
+        this.recordPublish(req, res, null, 405, "transaction_required");
+        res.status(405).json({
+            message: "Direct NuGet push is disabled; push to /transactions/<id>/nuget/main/v3/index.json.",
+            error: "transaction_required",
+        });
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -80,7 +143,13 @@ export class NugetPushController {
 
     // -----------------------------------------------------------------------------------------------------------------
     // record one package push with its outcome in the audit log.
-    private recordPublish(req: Request, res: Response, resourceId: string | null, statusCode: number, failureReason?: string): void {
+    private recordPublish(
+        req: Request,
+        res: Response,
+        resourceId: string | null,
+        statusCode: number,
+        failureReason?: string,
+    ): void {
         this.auditService.record(new ExpressRequestFacts(req, res), {
             action: "NUGET_PACKAGE_PUBLISHED",
             resourceType: "nuget_package_version",
@@ -92,46 +161,28 @@ export class NugetPushController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // the message NuGet clients show for a refused push.
-    private static refusal(code: string, nugetPackage: NugetPackage): string {
-        let result: string = "The package was not published";
-        if (code === "version_exists") {
-            result = `A package with id ${nugetPackage.manifest.id} and version ${nugetPackage.manifest.version} already exists`;
-        }
-        else if (code === "upload_forbidden") {
-            result = "This key may not publish this package";
-        }
-        else if (code === "invalid_package" || code === "invalid_file_name") {
-            result = "The package id or version is not allowed";
-        }
-        return result;
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // open a transaction of uploads, write the archive and commit it, in the caller's transaction.
-    private async publishIn(entityManager: EntityManager, actor: Actor, nugetPackage: NugetPackage, bytes: Buffer): Promise<void> {
-        const transaction: Transaction = this.transactionService.begin(entityManager, actor);
-        const file: IncomingFile = {
-            path: nugetPackage.archivePath,
-            buffer: bytes,
-        };
-        await this.transactionService.stage(entityManager, transaction.id, actor, NugetModule.mount, [file]);
-        await this.transactionService.commit(entityManager, transaction.id, actor);
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // publish one pushed archive through a transaction of uploads opened, written and committed in the request's
-    // database transaction; a refused push stores nothing.
-    private async publishPushed(req: Request, res: Response, nugetPackage: NugetPackage, bytes: Buffer): Promise<void> {
+    // stage one pushed archive into the caller-opened transaction without auto-committing it.
+    private async stagePushed(
+        req: Request,
+        res: Response,
+        transactionId: string,
+        nugetPackage: NugetPackage,
+        bytes: Buffer,
+    ): Promise<void> {
         const resourceId: string = `${nugetPackage.manifest.id}:${nugetPackage.manifest.version}`;
         const actor: Actor = req.auth!;
         try {
+            const file: IncomingFile = {
+                path: nugetPackage.archivePath,
+                buffer: bytes,
+            };
             await requestEntityManagers.entityManagerOf<EntityManager>(res).transactional(
-                (entityManager: EntityManager) => this.publishIn(entityManager, actor, nugetPackage, bytes),
+                (entityManager: EntityManager) =>
+                    this.transactionService.stage(entityManager, transactionId, actor, NugetModule.mount, [file]),
             );
             this.recordPublish(req, res, resourceId, 201);
             res.status(201).json({
-                message: "The package was published",
+                message: "The package was staged in the transaction",
                 id: nugetPackage.manifest.id,
                 version: nugetPackage.manifest.version,
             });
@@ -152,9 +203,10 @@ export class NugetPushController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // accept one NuGet package archive from an authenticated package client and publish it.
-    private async pushPackage(req: Request, res: Response): Promise<void> {
+    // accept one NuGet package archive from an authenticated package client and stage it into the transaction.
+    private async stagePackage(req: Request, res: Response): Promise<void> {
         const canPushHere: boolean = req.auth?.canWriteWithin(NugetModule.mount.path) === true;
+        const transactionId: string = routeParams.routeParam(req, "id");
         const bytes: Buffer | null = this.pushBytes(req);
         const pkg: NugetPackage | null = bytes ? NugetPackage.fromBuffer(bytes) : null;
         if (!canPushHere) {
@@ -169,7 +221,7 @@ export class NugetPushController {
             });
         }
         else {
-            await this.publishPushed(req, res, pkg, bytes);
+            await this.stagePushed(req, res, transactionId, pkg, bytes);
         }
     }
 
@@ -195,24 +247,5 @@ export class NugetPushController {
                 next(error);
             }
         }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // connect the NuGet package-publish path to its request handler and return the Express router.
-    createRouter(): express.Router {
-        const result: express.Router = express.Router();
-        // authentication and body parsing apply only to the push endpoint
-        result.put(
-            "/api/v2/package",
-            this.authController.requirePackageActor.bind(this.authController),
-            express.raw({
-                type: "application/octet-stream",
-                limit: NugetPushController.MAXIMUM_PACKAGE_BYTES,
-            }),
-            this.multipart,
-            this.endpoint(this.pushPackage),
-            this.pushError.bind(this),
-        );
-        return result;
     }
 }

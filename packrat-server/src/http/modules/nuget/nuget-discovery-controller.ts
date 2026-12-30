@@ -58,6 +58,17 @@ export class NugetDiscoveryController {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // send a transaction's NuGet service index advertising its staging PackagePublish/2.0.0 URL alongside read routes.
+    private transactionServiceIndex(req: Request, res: Response): void {
+        const transactionId: string = routeParams.routeParam(req, "id");
+        const origin: string = requestOrigin.originOf(req);
+        const readBaseUrl: string = `${origin}${NugetModule.mount.path}`;
+        const publishUrl: string = `${origin}/transactions/${encodeURIComponent(transactionId)}${NugetModule.mount.path}/api/v2/package`;
+        const index: NugetServiceIndex = documents.buildServiceIndex(readBaseUrl, publishUrl);
+        res.json(index);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
     // a page of the search with each package's downloads, read in the request's transaction; an unavailable counter
     // store leaves the download sums at zero instead of failing the search.
     private async searchPage(entityManager: EntityManager, search: NugetSearch): Promise<NugetSearchPage> {
@@ -160,6 +171,19 @@ export class NugetDiscoveryController {
 
         result.get("/registration/:id/:version.json", this.packageRegistration.bind(this));
 
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // connect the transactional NuGet v3 service index so `dotnet nuget push --source .../transactions/:id/nuget/main/v3/index.json`
+    // discovers the transaction's PackagePublish/2.0.0 staging endpoint.
+    transactionRouter(requireActor: express.RequestHandler): express.Router {
+        const result: express.Router = express.Router();
+        result.get(
+            `/transactions/:id${NugetModule.mount.path}/v3/index.json`,
+            requireActor,
+            this.transactionServiceIndex.bind(this),
+        );
         return result;
     }
 }

@@ -20,12 +20,14 @@ wire documents built by `src/modules/nuget/protocol/nuget-documents.ts`.
 GET /nuget/main/v3/index.json
 ```
 
-The entry point every NuGet client reads first, so the source URL you give tools is `http://host/nuget/main/v3`
-(clients append `/index.json` themselves). It advertises the available resources:
+The entry point every NuGet client reads first, so the source URL you give tools for reading and restoring is
+`http://host/nuget/main/v3/index.json` (which is strictly read-only and omits `PackagePublish/2.0.0`). For staging
+packages inside an open transaction `:id`, `GET /transactions/:id/nuget/main/v3/index.json` additionally advertises
+`PackagePublish/2.0.0` pointing at `{base}/transactions/{id}/nuget/main/api/v2/package`:
 
 | `@type` | `@id` | Purpose |
 | --- | --- | --- |
-| `PackagePublish/2.0.0` | `{base}/api/v2/package` | Push packages |
+| `PackagePublish/2.0.0` *(transactional index only)* | `{txnBase}/api/v2/package` | Stage packages into transaction `:id` |
 | `PackageBaseAddress/3.0.0` | `{base}/v3-flatcontainer/` | Flat container: version lists and downloads |
 | `SearchQueryService` (+ `/3.0.0-beta`, `/3.0.0-rc`) | `{base}/v3/query` | Search packages |
 | `RegistrationsBaseUrl` (+ `/3.0.0-beta`, `/3.0.0-rc`) | `{base}/v3/registration/` | Package metadata documents |
@@ -83,13 +85,14 @@ range support), and the original `.nuspec` XML extracted from the archive. Downl
 ## Push endpoint
 
 ```
-PUT /nuget/main/api/v2/package
+PUT /transactions/:id/nuget/main/api/v2/package
 X-NuGet-ApiKey: <key>            (or HTTP Basic with the key as the password)
 Content-Type: multipart/form-data (part named "package")  OR  application/octet-stream (raw .nupkg bytes)
 ```
 
-Body limit is 100 MB. The server parses the archive, reads the `.nuspec` from inside it, and rejects
-duplicates. Responses are small JSON documents, which NuGet clients display on failure:
+Bare pushes to `PUT /nuget/main/api/v2/package` are rejected with `405 transaction_required`. Body limit is 100 MB.
+The server parses the archive, reads the `.nuspec` from inside it, stages it into transaction `:id`, and rejects
+already-published versions. Committing `:id` publishes every staged `.nupkg` atomically.
 
 | Status | When | Body |
 | --- | --- | --- |
@@ -121,10 +124,14 @@ Client flow: `GET index.json` → resolve the package via flat container or regi
 `GET …/{id}/{version}/{id}.{version}.nupkg`. Visual Studio's package manager uses the same source entry and
 additionally exercises `/v3/query` and `/v3/autocomplete` while browsing.
 
-### Push a package
+### Push a package transactionally
 
 ```sh
-dotnet nuget push bin/Release/My.Package.1.0.0.nupkg --source http://localhost:3000/nuget/main/v3 --api-key <key>
+TXN_ID=$(packrat transaction start --github-env)
+dotnet nuget push bin/Release/My.Package.1.0.0.nupkg \
+  --source "http://localhost:3000/transactions/$TXN_ID/nuget/main/v3/index.json" \
+  --api-key <key>
+packrat transaction commit "$TXN_ID"
 ```
 
 Client flow: `GET index.json` (finds `PackagePublish/2.0.0`) → `PUT /api/v2/package` with the archive as
