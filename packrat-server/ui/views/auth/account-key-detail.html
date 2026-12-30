@@ -25,6 +25,37 @@
     </div>
 </div>
 
+{{#error}}<p class="error">{{.}}</p>{{/error}}
+
+{{#newKey}}
+<div class="minted-banner">
+    <div class="minted-banner-head">
+        <div>
+            <span class="badge success">Regenerated</span>
+            <strong class="minted-banner-title">A new secret was made for "{{name}}". Copy it now:</strong>
+            {{#isReadOnly}}<span class="badge info">read-only ceiling</span>{{/isReadOnly}}
+            <span class="muted">The previous secret stopped working immediately; only the new SHA-256 hash is stored.</span>
+        </div>
+    </div>
+    <div class="workbench-grid minted-banner-grid">
+        <div>
+            <div class="mono-small muted minted-caption">1. Raw API Key</div>
+            <div class="copy-box copy-box-full">
+                <code>{{token}}</code>
+                <button type="button" class="button small primary" data-copy-text="{{token}}">Copy key</button>
+            </div>
+        </div>
+        <div>
+            <div class="mono-small muted minted-caption">2. Save to <code>~/.config/packrat/credentials.env</code> (mode 600)</div>
+            <div class="copy-box copy-box-full">
+                <code>{{installCommand}}</code>
+                <button type="button" class="button small" data-copy-text="{{installCommand}}">Copy command</button>
+            </div>
+        </div>
+    </div>
+</div>
+{{/newKey}}
+
 <div class="workbench-grid">
     <section class="panel workbench-panel">
         <div class="panel-header">
@@ -90,68 +121,106 @@
         </div>
     </section>
 
-    <section class="panel workbench-panel">
-        <div class="panel-header">
-            <h2>Where these permissions come from</h2>
-        </div>
-        <div class="panel-body">
-            <div class="meta-label">Key permission ceiling</div>
-            <p class="muted workbench-intro">
-                {{#isReadOnly}}
-                This key was created with a <strong>read-only ceiling</strong>. Even when
-                <code>{{ownerUsername}}</code> holds publish roles below, those write grants are
-                suppressed on every request made with this key.
-                {{/isReadOnly}}
-                {{^isReadOnly}}
-                This key was created with <strong>full owner permissions</strong> (no read-only ceiling), so it
-                inherits every repository publish grant resolved from <code>{{ownerUsername}}</code>&rsquo;s roles below.
-                {{/isReadOnly}}
-            </p>
-
-            {{#isOwnerOidc}}
-            <div class="meta-label">Latest OIDC provider groups on {{ownerUsername}}</div>
-            {{#hasOidcGroups}}
-            <div class="perm-check-list trace-block">
-                {{#oidcGroups}}
-                <div class="trace-chain">
-                    <code>{{groupName}}</code>
-                    <span class="trace-arrow">&rarr;</span>
-                    {{#isMapped}}
-                        {{#mappedRoleNames}}<span class="badge info">{{.}}</span>{{/mappedRoleNames}}
-                    {{/isMapped}}
-                    {{^isMapped}}
-                        <span class="badge running">unmapped</span>
-                    {{/isMapped}}
-                </div>
-                {{/oidcGroups}}
+    <div class="workbench-stack">
+        <section class="panel workbench-panel">
+            <div class="panel-header">
+                <h2>Where these permissions come from</h2>
             </div>
-            {{/hasOidcGroups}}
-            {{^hasOidcGroups}}
-            <p class="muted">No OIDC groups were recorded on the latest login.</p>
-            {{/hasOidcGroups}}
-            {{/isOwnerOidc}}
+            <div class="panel-body">
+                <div class="meta-label">Key permission ceiling</div>
+                <p class="muted workbench-intro">
+                    {{#isReadOnly}}
+                    This key was created with a <strong>read-only ceiling</strong>. Even when
+                    <code>{{ownerUsername}}</code> holds publish roles below, those write grants are
+                    suppressed on every request made with this key.
+                    {{/isReadOnly}}
+                    {{^isReadOnly}}
+                    This key was created with <strong>full owner permissions</strong> (no read-only ceiling), so it
+                    inherits every repository publish grant resolved from <code>{{ownerUsername}}</code>&rsquo;s roles below.
+                    {{/isReadOnly}}
+                </p>
 
-            <div class="meta-label">Owner&rsquo;s resolved PackRat roles &amp; grants</div>
-            {{#hasRoleTraces}}
-            <div class="perm-check-list">
-                {{#roleTraces}}
-                <div class="trace-chain">
-                    <code>{{roleName}}</code>
-                    <span class="badge tag">{{sourceLabel}}</span>
-                    <span class="trace-arrow">&rarr;</span>
-                    <span class="muted">{{grantsSummary}}</span>
-                    {{#isSuppressedByCeiling}}<span class="badge info">suppressed by read-only ceiling</span>{{/isSuppressedByCeiling}}
+                {{#isOwnerOidc}}
+                <div class="meta-label">Latest OIDC provider groups on {{ownerUsername}}</div>
+                {{#hasOidcGroups}}
+                <div class="perm-check-list trace-block">
+                    {{#oidcGroups}}
+                    <div class="trace-chain">
+                        <code>{{groupName}}</code>
+                        <span class="trace-arrow">&rarr;</span>
+                        {{#isMapped}}
+                            {{#mappedRoleNames}}<span class="badge info">{{.}}</span>{{/mappedRoleNames}}
+                        {{/isMapped}}
+                        {{^isMapped}}
+                            <span class="badge running">unmapped</span>
+                        {{/isMapped}}
+                    </div>
+                    {{/oidcGroups}}
                 </div>
-                {{/roleTraces}}
+                {{/hasOidcGroups}}
+                {{^hasOidcGroups}}
+                <p class="muted">No OIDC groups were recorded on the latest login.</p>
+                {{/hasOidcGroups}}
+                {{/isOwnerOidc}}
+
+                <div class="meta-label">Owner&rsquo;s resolved PackRat roles &amp; grants</div>
+                {{#hasRoleTraces}}
+                <div class="perm-check-list">
+                    {{#roleTraces}}
+                    <div class="trace-chain">
+                        <code>{{roleName}}</code>
+                        <span class="badge tag">{{sourceLabel}}</span>
+                        <span class="trace-arrow">&rarr;</span>
+                        <span class="muted">{{grantsSummary}}</span>
+                        {{#isSuppressedByCeiling}}<span class="badge info">suppressed by read-only ceiling</span>{{/isSuppressedByCeiling}}
+                    </div>
+                    {{/roleTraces}}
+                </div>
+                {{/hasRoleTraces}}
+                {{^hasRoleTraces}}
+                <p class="muted">
+                    <code>{{ownerUsername}}</code> currently holds <strong>no RBAC roles</strong>.
+                </p>
+                {{/hasRoleTraces}}
             </div>
-            {{/hasRoleTraces}}
-            {{^hasRoleTraces}}
-            <p class="muted">
-                <code>{{ownerUsername}}</code> currently holds <strong>no RBAC roles</strong>.
-            </p>
-            {{/hasRoleTraces}}
-        </div>
-    </section>
+        </section>
+
+        {{#canRegenerate}}
+        <section class="panel workbench-panel">
+            <div class="panel-header">
+                <h2>Regenerate secret</h2>
+                <span class="mono-small muted">In-place rotation</span>
+            </div>
+            <div class="panel-body">
+                <p class="muted workbench-intro">
+                    Mints a fresh <code>pr_&hellip;</code> secret while keeping this key&rsquo;s ID, name, owner,
+                    permission ceiling, and audit history. The current secret (<code>{{prefix}}&hellip;</code>) stops
+                    working immediately.
+                </p>
+                <form method="post" action="/account/keys/{{id}}/regenerate" class="form-stack" autocomplete="off">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <input type="hidden" name="returnTo" value="detail">
+
+                    <div class="form-field">
+                        <label for="key-rotate-expires">New lifetime (days until expiration)</label>
+                        <div class="pill-group">
+                            <button type="button" class="option-pill{{#isLifetime30Days}} active{{/isLifetime30Days}}" data-expiry-days="30">30 days</button>
+                            <button type="button" class="option-pill{{#isLifetime90Days}} active{{/isLifetime90Days}}" data-expiry-days="90">90 days</button>
+                            <button type="button" class="option-pill{{#isLifetime365Days}} active{{/isLifetime365Days}}" data-expiry-days="365">1 year</button>
+                            <button type="button" class="option-pill{{#isLifetimeNever}} active{{/isLifetimeNever}}" data-expiry-days="">Never expires</button>
+                        </div>
+                        <input id="key-rotate-expires" name="expiresInDays" type="number" min="1" max="3650" value="{{expiresInDaysText}}" placeholder="Leave empty for no expiration">
+                        <div class="form-hint">Defaults to this key&rsquo;s previous duration (1 to 3650 days, or empty to never expire).</div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button class="primary" data-confirm="Confirm regenerate">Regenerate secret</button>
+                    </div>
+                </form>
+            </div>
+        </section>
+        {{/canRegenerate}}
+    </div>
 </div>
 
 <div class="section-head">

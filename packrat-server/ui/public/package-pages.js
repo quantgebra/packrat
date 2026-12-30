@@ -346,7 +346,7 @@ export class PackageBrowserPage {
 
                 const confirmBtn = document.createElement("button");
                 confirmBtn.type = "submit";
-                confirmBtn.className = "small danger";
+                confirmBtn.className = button.classList.contains("danger") ? "small danger" : "small primary";
                 confirmBtn.textContent = confirmLabel;
                 confirmBtn.addEventListener("click", () => {
                     button.dataset.confirmed = "true";
@@ -534,24 +534,31 @@ export class PackageBrowserPage {
     // wire interactive choice cards, expiration pills, and live permission preview on /account/keys/new.
     /** @returns {void} */
     #wireApiKeyWorkbench() {
+        for (const candidateForm of document.querySelectorAll("form")) {
+            if (!(candidateForm instanceof HTMLFormElement)) {
+                continue;
+            }
+            /** @type {HTMLInputElement | null} */
+            const expiresField = candidateForm.querySelector("input[name='expiresInDays']");
+            const pills = candidateForm.querySelectorAll("[data-expiry-days]");
+            if (expiresField && pills.length > 0) {
+                for (const pill of pills) {
+                    if (pill instanceof HTMLElement) {
+                        pill.addEventListener("click", () => {
+                            for (const other of pills) {
+                                other.classList.toggle("active", other === pill);
+                            }
+                            expiresField.value = pill.dataset.expiryDays ?? "";
+                        });
+                    }
+                }
+            }
+        }
+
         /** @type {HTMLFormElement | null} */
         const form = document.querySelector("form[data-key-workbench]");
         if (!form) {
             return;
-        }
-        /** @type {HTMLInputElement | null} */
-        const expiresInput = form.querySelector("input[name='expiresInDays']");
-        for (const pill of form.querySelectorAll("[data-expiry-days]")) {
-            if (pill instanceof HTMLElement) {
-                pill.addEventListener("click", () => {
-                    for (const other of form.querySelectorAll("[data-expiry-days]")) {
-                        other.classList.toggle("active", other === pill);
-                    }
-                    if (expiresInput) {
-                        expiresInput.value = pill.dataset.expiryDays ?? "";
-                    }
-                });
-            }
         }
 
         const syncCardsAndPreview = () => {

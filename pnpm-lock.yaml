@@ -51,14 +51,14 @@ importers:
         specifier: 7.2.4
         version: 7.2.4(@mikro-orm/core@7.2.4)
       '@quantgebra/barnowl-auth':
-        specifier: ^0.1.0-dev.11.ga598f15
-        version: 0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)
+        specifier: ^0.1.10
+        version: 0.1.10(@mikro-orm/core@7.2.4)
       '@quantgebra/barnowl-http':
-        specifier: ^0.1.0-dev.11.ga598f15
-        version: 0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)(express@5.3.0(supports-color@5.5.0))
+        specifier: ^0.1.10
+        version: 0.1.10(@mikro-orm/core@7.2.4)(express@5.3.0(supports-color@5.5.0))
       '@quantgebra/barnowl-rbac':
-        specifier: ^0.1.0-dev.11.ga598f15
-        version: 0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)
+        specifier: ^0.1.10
+        version: 0.1.10(@mikro-orm/core@7.2.4)
       '@quantgebra/packrat-skills':
         specifier: workspace:*
         version: link:../packrat-skills
@@ -592,19 +592,19 @@ packages:
   '@paralleldrive/cuid2@2.3.1':
     resolution: {integrity: sha512-XO7cAxhnTZl0Yggq6jOgjiOHhbgcO4NqFqwSmQpjK3b6TEE6Uj/jfSk6wzYyemh3+I0sHirKSetjQwn5cZktFw==}
 
-  '@quantgebra/barnowl-auth@0.1.0-dev.11.ga598f15':
-    resolution: {integrity: sha512-baTR1WoWlA67haVLPRhZFYmlVpidlosV8vjTRSWE3v5cnG/n5S6gxHAFykcakxv69X8cJFlottp6Ykp6uCXtYg==}
+  '@quantgebra/barnowl-auth@0.1.10':
+    resolution: {integrity: sha512-JL0ebs+hO0AGvJa9avmhoYyTTJAOslEy0jPpavDqP+Pi9G3SSRAA9y6LZU0z6GdsnjuwbDRZ7Fv13AMqYUczEg==}
     peerDependencies:
       '@mikro-orm/core': ^7.2.4
 
-  '@quantgebra/barnowl-http@0.1.0-dev.11.ga598f15':
-    resolution: {integrity: sha512-rkSCiC7dyN4+fWP3DzSsiNbQYhA9wD8tx4i5BAHUO88DW8pnIfLrt3ujMHq3f1t1PFJq/oHFQvy4zhZGlS9NVQ==}
+  '@quantgebra/barnowl-http@0.1.10':
+    resolution: {integrity: sha512-iXEWxwNKEng6AzfkSyt1P2gX1uGlfpVqwmtMMl3L2BkDkXRpa5exXx8Rf5fbicLbRCgi7fWkO0DDZBAIfjIqXA==}
     peerDependencies:
       '@mikro-orm/core': ^7.2.4
       express: ^5.3.0
 
-  '@quantgebra/barnowl-rbac@0.1.0-dev.11.ga598f15':
-    resolution: {integrity: sha512-a/27a7rlivUqaG+PJG/z+eQqfwSYXxfyaqEBE3hXRn4YjNTamMg9ytsX0KBjMiN87tjnL3LkpUYv4STM5oA5sg==}
+  '@quantgebra/barnowl-rbac@0.1.10':
+    resolution: {integrity: sha512-aK6POz5R8TgGdXWCoqfiI18BuB2vdg3mJDxRGT40Bfd2cRrRdXFkeXw5o7MRCwSAHtyg3lzpA9Aon7sysvYdqw==}
     peerDependencies:
       '@mikro-orm/core': ^7.2.4
 
@@ -2297,23 +2297,23 @@ snapshots:
     dependencies:
       '@noble/hashes': 1.8.0
 
-  '@quantgebra/barnowl-auth@0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)':
+  '@quantgebra/barnowl-auth@0.1.10(@mikro-orm/core@7.2.4)':
     dependencies:
       '@mikro-orm/core': 7.2.4
       '@node-rs/argon2': 2.2.2
       openid-client: 6.9.1
       zod: 4.6.7
 
-  '@quantgebra/barnowl-http@0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)(express@5.3.0(supports-color@5.5.0))':
+  '@quantgebra/barnowl-http@0.1.10(@mikro-orm/core@7.2.4)(express@5.3.0(supports-color@5.5.0))':
     dependencies:
       '@mikro-orm/core': 7.2.4
-      '@quantgebra/barnowl-auth': 0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)
+      '@quantgebra/barnowl-auth': 0.1.10(@mikro-orm/core@7.2.4)
       express: 5.3.0(supports-color@5.5.0)
 
-  '@quantgebra/barnowl-rbac@0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)':
+  '@quantgebra/barnowl-rbac@0.1.10(@mikro-orm/core@7.2.4)':
     dependencies:
       '@mikro-orm/core': 7.2.4
-      '@quantgebra/barnowl-auth': 0.1.0-dev.11.ga598f15(@mikro-orm/core@7.2.4)
+      '@quantgebra/barnowl-auth': 0.1.10(@mikro-orm/core@7.2.4)
 
   '@renovatebot/pep440@4.2.4': {}
 

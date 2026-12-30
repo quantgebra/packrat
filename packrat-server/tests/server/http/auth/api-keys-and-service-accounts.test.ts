@@ -53,6 +53,21 @@ function readRevokePathForName(html: string, keyName: string): string {
     return result;
 }
 
+// =====================================================================================================================
+// extract the regenerate action URL (/account/keys/<id>/regenerate) associated with a named key row on /account/keys.
+function readRegeneratePathForName(html: string, keyName: string): string {
+    const escapedName: string = keyName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern: RegExp = new RegExp(
+        `<strong>${escapedName}</strong>[\\s\\S]*?action="(/account/keys/[0-9a-f-]+/regenerate)"`,
+    );
+    const match: RegExpExecArray | null = pattern.exec(html);
+    if (match === null) {
+        throw new Error(`expected regenerate form for key "${keyName}"`);
+    }
+    const result: string = match[1];
+    return result;
+}
+
 afterAll(async (): Promise<void> => {
     await testUtils.testDatabase.close();
 });
@@ -527,5 +542,214 @@ describe("unified api keys, service accounts, and rbac publish scopes", () => {
             .get("/api/skills")
             .set("Authorization", `Bearer ${saToken}`)
             .expect(401);
+    }, TEST_TIMEOUT_MS);
+
+    it("regenerates personal and service-account keys in place on /account/keys and /account/keys/:id while preserving audit history", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const app: TestServer["app"] = testServer.app;
+        const adminAgent: ReturnType<typeof request.agent> = await testUtils.loginTestUser(
+            app,
+            {
+                loginName: "rotate-admin",
+                isAdmin: true,
+            },
+        );
+        const adminMe: {user: {userId: string; csrfToken: string}} = (await adminAgent.get("/api/me").expect(200)).body;
+        const adminUserId: string = adminMe.user.userId;
+        const adminCsrf: string = adminMe.user.csrfToken;
+
+        const memberAgent: ReturnType<typeof request.agent> = await testUtils.loginTestUser(
+            app,
+            {loginName: "rotate-member"},
+        );
+        const memberCsrf: string = (await memberAgent.get("/api/me").expect(200)).body.user.csrfToken;
+
+        await adminAgent
+            .post(`/admin/users/${adminUserId}/roles`)
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                roleNames: ["administrators", "publish:maven:releases"],
+            })
+            .expect(200);
+
+        // create an admin personal key, record audited activity with it, then regenerate it from /account/keys
+        const createdPersonal: request.Response = await adminAgent
+            .post("/account/keys")
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                name: "admin-rotatable",
+                expiresInDays: "90",
+                ceiling: "full",
+            })
+            .expect(200);
+        const firstPersonalToken: string = readMintedKey(createdPersonal.text);
+        const personalDetailPath: string = readDetailPathForName(createdPersonal.text, "admin-rotatable");
+        const personalRegeneratePath: string = readRegeneratePathForName(createdPersonal.text, "admin-rotatable");
+
+        const beforeWhoami: request.Response = await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${firstPersonalToken}`)
+            .expect(200);
+        const personalKeyId: string = String(beforeWhoami.body.key.id);
+
+        const txResponse: request.Response = await request(app)
+            .post("/transactions")
+            .set("Authorization", `Bearer ${firstPersonalToken}`)
+            .expect(201);
+        await request(app)
+            .put(`/transactions/${String(txResponse.body.id)}/maven/releases/com/example/rotate/1.0.0/rotate-1.0.0.jar`)
+            .set("Authorization", `Bearer ${firstPersonalToken}`)
+            .send(Buffer.from("jar-bytes"))
+            .expect(201);
+
+        let hasAuditBeforeRotate: boolean = false;
+        for (let attempt: number = 0; attempt < 20 && !hasAuditBeforeRotate; attempt += 1) {
+            const logsBefore: request.Response = await adminAgent
+                .get("/api/monitoring/logs")
+                .query({apiKeyId: personalKeyId})
+                .expect(200);
+            hasAuditBeforeRotate = logsBefore.body.items.length > 0;
+            if (!hasAuditBeforeRotate) {
+                await new Promise<void>((resolve) => setTimeout(resolve, 25));
+            }
+        }
+        expect(hasAuditBeforeRotate).toBe(true);
+
+        const regeneratedPersonalPage: request.Response = await adminAgent
+            .post(personalRegeneratePath)
+            .type("form")
+            .send({_csrf: adminCsrf})
+            .expect(200);
+        expect(regeneratedPersonalPage.text).toContain("Regenerated");
+        expect(regeneratedPersonalPage.text).toContain("A new secret was made for \"admin-rotatable\"");
+        const secondPersonalToken: string = readMintedKey(regeneratedPersonalPage.text);
+        expect(secondPersonalToken).not.toBe(firstPersonalToken);
+
+        // old token fails immediately; new token keeps the same key ID, permissions, and historical audit events
+        await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${firstPersonalToken}`)
+            .expect(401);
+
+        const afterWhoami: request.Response = await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${secondPersonalToken}`)
+            .expect(200);
+        expect(afterWhoami.body.key.id).toBe(personalKeyId);
+        expect(afterWhoami.body.key.name).toBe("admin-rotatable");
+        expect(afterWhoami.body.permissions.canPublish).toBe(true);
+
+        const logsAfter: request.Response = await adminAgent
+            .get("/api/monitoring/logs")
+            .query({apiKeyId: personalKeyId})
+            .expect(200);
+        expect(logsAfter.body.items.length).toBeGreaterThan(0);
+        expect(logsAfter.body.items[0].actorApiKeyId).toBe(personalKeyId);
+
+        const personalDetailAfter: request.Response = await adminAgent.get(personalDetailPath).expect(200);
+        const hasPreservedActivity: boolean = personalDetailAfter.text.includes("MAVEN_")
+            || personalDetailAfter.text.includes("TRANSACTION_");
+        expect(hasPreservedActivity).toBe(true);
+
+        // create a service-account key and regenerate it from /account/keys/:id with a new lifetime override
+        await adminAgent
+            .post("/admin/users/service-accounts")
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                username: "rotate-ci-bot",
+                displayName: "Rotate CI Bot",
+                roleNames: ["publish:maven:releases"],
+            })
+            .expect(200);
+        const saRecord: UserRecord | null = await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => entityManager.findOne(
+                UserRecord,
+                {
+                    issuer: UserRecord.SERVICE_ISSUER,
+                    username: "rotate-ci-bot",
+                },
+            ),
+        );
+        expect(saRecord).not.toBeNull();
+
+        const createdSaKey: request.Response = await adminAgent
+            .post("/account/keys")
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                name: "ci-bot-key",
+                expiresInDays: "30",
+                userId: saRecord!.id,
+                ceiling: "full",
+            })
+            .expect(200);
+        const firstSaToken: string = readMintedKey(createdSaKey.text);
+        const saDetailPath: string = readDetailPathForName(createdSaKey.text, "ci-bot-key");
+
+        // non-administrators cannot regenerate a service-account key
+        await memberAgent
+            .post(`${saDetailPath}/regenerate`)
+            .type("form")
+            .send({
+                _csrf: memberCsrf,
+                returnTo: "detail",
+            })
+            .expect(403);
+
+        const regeneratedSaDetail: request.Response = await adminAgent
+            .post(`${saDetailPath}/regenerate`)
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                returnTo: "detail",
+                expiresInDays: "365",
+            })
+            .expect(200);
+        expect(regeneratedSaDetail.text).toContain("Regenerated");
+        expect(regeneratedSaDetail.text).toContain("value=\"365\"");
+        const secondSaToken: string = readMintedKey(regeneratedSaDetail.text);
+        expect(secondSaToken).not.toBe(firstSaToken);
+
+        await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${firstSaToken}`)
+            .expect(401);
+        await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${secondSaToken}`)
+            .expect(200);
+
+        // administrators cannot regenerate another human user's personal key (and the UI omits the regenerate form)
+        const createdMemberKey: request.Response = await memberAgent
+            .post("/account/keys")
+            .type("form")
+            .send({
+                _csrf: memberCsrf,
+                name: "member-private-key",
+                expiresInDays: "90",
+            })
+            .expect(200);
+        const memberToken: string = readMintedKey(createdMemberKey.text);
+        const memberDetailPath: string = readDetailPathForName(createdMemberKey.text, "member-private-key");
+
+        const adminInspectingMemberKey: request.Response = await adminAgent.get(memberDetailPath).expect(200);
+        expect(adminInspectingMemberKey.text).not.toContain(`${memberDetailPath}/regenerate`);
+
+        await adminAgent
+            .post(`${memberDetailPath}/regenerate`)
+            .type("form")
+            .send({
+                _csrf: adminCsrf,
+                returnTo: "detail",
+            })
+            .expect(403);
+
+        await request(app)
+            .get("/api/whoami")
+            .set("Authorization", `Bearer ${memberToken}`)
+            .expect(200);
     }, TEST_TIMEOUT_MS);
 });

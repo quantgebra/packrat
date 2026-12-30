@@ -6,7 +6,12 @@
 import type {EntityManager} from "@mikro-orm/sql";
 import {AuthError} from "@quantgebra/barnowl-auth/AuthError.js";
 import {ApiKeyAuthentication} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
-import type {ApiKeyRequest, AuthenticatedApiKey, NewApiKey} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
+import type {
+    ApiKeyRequest,
+    ApiKeyRotateOptions,
+    AuthenticatedApiKey,
+    NewApiKey,
+} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
 import {ApiKeyRecord} from "@quantgebra/barnowl-auth/apikey/ApiKeyRecord.js";
 import type {UserRecord} from "@quantgebra/barnowl-auth/UserRecord.js";
 
@@ -58,6 +63,31 @@ export class ApiKeyService {
             actingUser,
             owner,
             request,
+        );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // replace an existing key's secret in place for actingUser themselves or (when isAdministrator is true) for a
+    // service account, keeping its id, name, owner, read-only ceiling, and audit history intact.
+    public rotateKey(
+        entityManager: EntityManager,
+        actingUser: UserRecord,
+        owner: UserRecord,
+        key: ApiKeyRecord,
+        isAdministrator: boolean,
+        options: ApiKeyRotateOptions = {},
+    ): NewApiKey {
+        const isForSomeoneElse: boolean = owner.id !== actingUser.id;
+        if (isForSomeoneElse && !isAdministrator) {
+            throw new AuthError("forbidden", "Only administrators may rotate keys for service accounts.");
+        }
+        const result: NewApiKey = this.apiKeyAuthentication.rotate(
+            entityManager,
+            actingUser,
+            owner,
+            key,
+            options,
         );
         return result;
     }

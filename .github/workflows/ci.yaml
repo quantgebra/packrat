@@ -1,0 +1,173 @@
+name: CI and Publish to PackRat
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (layers, typecheck, SQLite, Postgres 16, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: packrat
+          POSTGRES_PASSWORD: packrat_test_password
+          POSTGRES_DB: packrat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U packrat -d packrat_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install pnpm
+        run: npm install --global pnpm@12.14.0
+
+      - name: Configure PackRat npm registry
+        uses: quantgebra/yarddog-workflows/.github/actions/setup-packrat-npm@main
+        with:
+          packrat-url: ${{ vars.PACKRAT_URL || secrets.PACKRAT_URL }}
+          packrat-api-key: ${{ secrets.PACKRAT_API_KEY }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check layers, TypeScript types, and dependency rules
+        run: pnpm run check
+
+      - name: Run behavior tests (SQLite)
+        run: pnpm test && pnpm --filter @quantgebra/packrat-cli run test:server
+
+      - name: Run server behavior tests (PostgreSQL 16)
+        env:
+          TEST_DATABASE_URL: postgres://packrat:packrat_test_password@127.0.0.1:5432/packrat_test
+        run: pnpm --filter @quantgebra/packrat-server test
+
+      - name: Build distributable packages
+        run: pnpm run build
+
+  publish-packages:
+    name: Publish packages to PackRat
+    needs:
+      - verify
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    uses: quantgebra/yarddog-workflows/.github/workflows/publish-packages.yaml@main
+    with:
+      packages: "packrat-skills packrat-cli packrat-server"
+      version_manifest: "packrat-skills/package.json"
+      build_info_path: "packrat-server/build-info.json"
+      packrat_url: ${{ vars.PACKRAT_URL }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+
+  publish-oci:
+    name: Publish OCI image to PackRat
+    needs:
+      - publish-packages
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    uses: quantgebra/yarddog-workflows/.github/workflows/publish-oci.yaml@main
+    with:
+      version: ${{ needs.publish-packages.outputs.version }}
+      oci_repository: ${{ vars.PACKRAT_OCI_REPO || format('{0}/packrat', github.repository_owner) }}
+      packrat_url: ${{ vars.PACKRAT_URL }}
+      packrat_oci_registry: ${{ vars.PACKRAT_OCI_REGISTRY }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_OCI_REGISTRY: ${{ secrets.PACKRAT_OCI_REGISTRY }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+
+  mirror-ghcr-and-release:
+    name: Mirror bootstrap OCI image to GHCR & register YardDog release
+    needs:
+      - publish-oci
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve PackRat OCI host
+        id: packrat
+        uses: quantgebra/yarddog-workflows/.github/actions/setup-packrat-npm@main
+        with:
+          packrat-url: ${{ vars.PACKRAT_URL || secrets.PACKRAT_URL }}
+          packrat-oci-registry: ${{ vars.PACKRAT_OCI_REGISTRY || secrets.PACKRAT_OCI_REGISTRY }}
+          packrat-api-key: ${{ secrets.PACKRAT_API_KEY }}
+          required: "true"
+
+      - name: Install crane for byte-for-byte OCI mirroring
+        uses: imjasonh/setup-crane@v0.4
+
+      - name: Copy exact OCI image digest from PackRat to GHCR
+        env:
+          PACKRAT_OCI_HOST: ${{ steps.packrat.outputs.oci-registry }}
+          PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          OCI_SOURCE_REPO: ${{ vars.PACKRAT_OCI_REPO || format('{0}/packrat', github.repository_owner) }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/packrat
+          RELEASE_VERSION: ${{ needs.publish-oci.outputs.version }}
+        run: |
+          crane auth login "${PACKRAT_OCI_HOST}" -u packrat -p "${PACKRAT_API_KEY}"
+          crane auth login ghcr.io -u "${GHCR_ACTOR}" -p "${GHCR_TOKEN}"
+          src_ref="${PACKRAT_OCI_HOST}/${OCI_SOURCE_REPO}:${RELEASE_VERSION}"
+          crane copy "${src_ref}" "${GHCR_IMAGE}:${RELEASE_VERSION}"
+          crane copy "${src_ref}" "${GHCR_IMAGE}:main"
+
+      - name: Configure YardDog endpoint
+        id: endpoint
+        env:
+          RAW_YARDDOG_URL: ${{ secrets.YARDDOG_URL || vars.YARDDOG_URL }}
+        run: |
+          url="${RAW_YARDDOG_URL%/}"
+          if [[ -n "${url}" ]]; then
+            echo "::add-mask::${RAW_YARDDOG_URL}"
+            echo "::add-mask::${url}"
+            if [[ "${url}" =~ ^https?://([^/:]+) ]]; then
+              echo "::add-mask::${BASH_REMATCH[1]}"
+            fi
+            {
+              echo "enabled=true"
+              echo "url=${url}"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create release in YardDog
+        if: steps.endpoint.outputs.enabled == 'true'
+        uses: quantgebra/yarddog/.github/actions/create-release@main
+        with:
+          yarddog-url: ${{ steps.endpoint.outputs.url }}
+          api-key: ${{ secrets.YARDDOG_API_KEY }}
+          project: ${{ vars.YARDDOG_PROJECT || 'PackRat to Docker' }}
+          packages: app=${{ needs.publish-oci.outputs.version }}
+          digests: ${{ needs.publish-oci.outputs.digest }}

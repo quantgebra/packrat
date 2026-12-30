@@ -23,6 +23,7 @@ tmp/
 /packrat-server/blobs/
 /packrat-server/oci/
 /packrat-server/packrat.db*
+/packrat-server/build-info.json
 
 # IDE-emitted compiled twins of TypeScript sources; vitest resolves these stale files before the real .ts sources.
 **/tests/**/*.js

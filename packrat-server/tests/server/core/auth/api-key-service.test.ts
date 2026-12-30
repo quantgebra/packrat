@@ -180,4 +180,135 @@ describe("ApiKeyService", () => {
             (entityManager: EntityManager) => apiKeyService.authenticateApiKey(entityManager, serviceKey.token),
         )).toBeNull();
     });
+
+    it("rotates personal and service-account keys in place without changing id or ceiling", async () => {
+        const memberUser: UserRecord = await testUsers.saveTestUser(
+            testUtils.testDatabase.entityManager(),
+            {
+                issuer: "local",
+                subject: "member-rotate-1",
+                username: "alice-rotate",
+            },
+        );
+        const adminUser: UserRecord = await testUsers.saveTestUser(
+            testUtils.testDatabase.entityManager(),
+            {
+                issuer: "local",
+                subject: "admin-rotate-1",
+                username: "admin-rotate",
+            },
+        );
+        const serviceAccount: UserRecord = await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => UserRecord.createServiceAccount(
+                entityManager,
+                {
+                    username: "yarddog-deployer",
+                    displayName: "YardDog Deployer",
+                },
+            ),
+        );
+        const apiKeyService: ApiKeyService = new ApiKeyService();
+
+        const initialMemberKey: NewApiKey = await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.createKey(
+                entityManager,
+                memberUser,
+                memberUser,
+                false,
+                {
+                    name: "workstation-readonly",
+                    expiresInDays: 90,
+                    isReadOnly: true,
+                },
+            ),
+        );
+        const initialServiceKey: NewApiKey = await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.createKey(
+                entityManager,
+                adminUser,
+                serviceAccount,
+                true,
+                {
+                    name: "yarddog-ci",
+                    expiresInDays: null,
+                    isReadOnly: false,
+                },
+            ),
+        );
+
+        // administrators cannot rotate another human user's personal key, and non-admins cannot rotate service keys
+        await expect(
+            testUtils.testDatabase.entityManager().transactional(
+                async (entityManager: EntityManager): Promise<NewApiKey> => {
+                    const key: ApiKeyRecord | null = await ApiKeyRecord.findById(
+                        entityManager,
+                        initialMemberKey.key.id,
+                    );
+                    const owner: UserRecord = await UserRecord.findByIdOrRefuse(entityManager, memberUser.id);
+                    return apiKeyService.rotateKey(entityManager, adminUser, owner, key!, true);
+                },
+            ),
+        ).rejects.toBeInstanceOf(AuthError);
+
+        await expect(
+            testUtils.testDatabase.entityManager().transactional(
+                async (entityManager: EntityManager): Promise<NewApiKey> => {
+                    const key: ApiKeyRecord | null = await ApiKeyRecord.findById(
+                        entityManager,
+                        initialServiceKey.key.id,
+                    );
+                    const owner: UserRecord = await UserRecord.findByIdOrRefuse(entityManager, serviceAccount.id);
+                    return apiKeyService.rotateKey(entityManager, memberUser, owner, key!, false);
+                },
+            ),
+        ).rejects.toBeInstanceOf(AuthError);
+
+        // user rotates their own key in place: old secret fails immediately, id and ceiling stay unchanged
+        const rotatedMemberKey: NewApiKey = await testUtils.testDatabase.entityManager().transactional(
+            async (entityManager: EntityManager): Promise<NewApiKey> => {
+                const key: ApiKeyRecord | null = await ApiKeyRecord.findById(
+                    entityManager,
+                    initialMemberKey.key.id,
+                );
+                const owner: UserRecord = await UserRecord.findByIdOrRefuse(entityManager, memberUser.id);
+                return apiKeyService.rotateKey(entityManager, owner, owner, key!, false);
+            },
+        );
+        expect(rotatedMemberKey.key.id).toBe(initialMemberKey.key.id);
+        expect(rotatedMemberKey.key.isReadOnly).toBe(true);
+        expect(rotatedMemberKey.token).not.toBe(initialMemberKey.token);
+        expect(await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.authenticateApiKey(entityManager, initialMemberKey.token),
+        )).toBeNull();
+        expect((await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.authenticateApiKey(entityManager, rotatedMemberKey.token),
+        ))?.apiKey.id).toBe(initialMemberKey.key.id);
+
+        // administrator rotates the non-expiring service-account key and optionally adds a 365-day lifetime
+        const rotatedServiceKey: NewApiKey = await testUtils.testDatabase.entityManager().transactional(
+            async (entityManager: EntityManager): Promise<NewApiKey> => {
+                const key: ApiKeyRecord | null = await ApiKeyRecord.findById(
+                    entityManager,
+                    initialServiceKey.key.id,
+                );
+                const owner: UserRecord = await UserRecord.findByIdOrRefuse(entityManager, serviceAccount.id);
+                return apiKeyService.rotateKey(
+                    entityManager,
+                    adminUser,
+                    owner,
+                    key!,
+                    true,
+                    {expiresInDays: 365},
+                );
+            },
+        );
+        expect(rotatedServiceKey.key.id).toBe(initialServiceKey.key.id);
+        expect(rotatedServiceKey.key.expiresAt).not.toBeNull();
+        expect(await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.authenticateApiKey(entityManager, initialServiceKey.token),
+        )).toBeNull();
+        expect((await testUtils.testDatabase.entityManager().transactional(
+            (entityManager: EntityManager) => apiKeyService.authenticateApiKey(entityManager, rotatedServiceKey.token),
+        ))?.owner.id).toBe(serviceAccount.id);
+    });
 });

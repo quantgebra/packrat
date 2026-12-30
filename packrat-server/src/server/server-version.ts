@@ -37,11 +37,22 @@ export class ServerVersion {
     // CLASS
     // =================================================================================================================
     // -----------------------------------------------------------------------------------------------------------------
-    // read dist/build-info.json when present; otherwise fall back to <package.json version>-dev.
+    // read dist/build-info.json or build-info.json when present; otherwise fall back to <package.json version>-dev.
     static load(buildInfoPath?: string, packageJsonPath?: string): ServerVersion {
         let result: ServerVersion;
         const packageRoot: string = path.resolve(__dirname, "..", "..");
-        const resolvedBuildInfoPath: string = buildInfoPath ?? path.resolve(packageRoot, "dist", "build-info.json");
+        const defaultDistBuildInfoPath: string = path.resolve(packageRoot, "dist", "build-info.json");
+        const defaultRootBuildInfoPath: string = path.resolve(packageRoot, "build-info.json");
+        let resolvedBuildInfoPath: string;
+        if (buildInfoPath !== undefined) {
+            resolvedBuildInfoPath = buildInfoPath;
+        }
+        else if (fs.existsSync(defaultDistBuildInfoPath)) {
+            resolvedBuildInfoPath = defaultDistBuildInfoPath;
+        }
+        else {
+            resolvedBuildInfoPath = defaultRootBuildInfoPath;
+        }
         const resolvedPackageJsonPath: string = packageJsonPath ?? path.resolve(packageRoot, "package.json");
         if (fs.existsSync(resolvedBuildInfoPath)) {
             result = ServerVersion.readStampedFile(resolvedBuildInfoPath);

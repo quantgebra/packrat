@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # the PackRat server image; build from the repository root with docker build -f docker/Dockerfile -t packrat:local .
 # Everything PackRat keeps is under /data. Set DATABASE_URL to a postgres:// URL to use Postgres instead of SQLite.
 
@@ -5,11 +6,12 @@
 FROM node:24-bookworm-slim AS build
 RUN npm install --global pnpm@12.14.0
 WORKDIR /workspace
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packrat-server/package.json packrat-server/
 COPY packrat-cli/package.json packrat-cli/
 COPY packrat-skills/package.json packrat-skills/
-RUN pnpm install --frozen-lockfile --filter @quantgebra/packrat-server...
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=false \
+    NPM_CONFIG_USERCONFIG=/root/.npmrc pnpm install --frozen-lockfile --filter @quantgebra/packrat-server...
 COPY packrat-skills packrat-skills
 COPY packrat-server packrat-server
 RUN pnpm --filter @quantgebra/packrat-skills build && pnpm --filter @quantgebra/packrat-server build
@@ -34,13 +36,15 @@ RUN apt-get update \
     && chown packrat:packrat /data
 RUN npm install --global pnpm@12.14.0
 WORKDIR /workspace
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packrat-server/package.json packrat-server/
 COPY packrat-cli/package.json packrat-cli/
 COPY packrat-skills/package.json packrat-skills/
 COPY packrat-skills/skills packrat-skills/skills
 COPY --from=build /workspace/packrat-skills/dist packrat-skills/dist
-RUN pnpm install --prod --frozen-lockfile --filter @quantgebra/packrat-server... && npm uninstall --global pnpm
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=false \
+    NPM_CONFIG_USERCONFIG=/root/.npmrc pnpm install --prod --frozen-lockfile --filter @quantgebra/packrat-server... \
+    && npm uninstall --global pnpm
 COPY --from=build /workspace/packrat-server/dist packrat-server/dist
 COPY packrat-server/ui packrat-server/ui
 COPY packrat-server/docs packrat-server/docs

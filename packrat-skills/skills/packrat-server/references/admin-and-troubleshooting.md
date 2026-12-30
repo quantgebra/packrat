@@ -24,7 +24,7 @@ Administrators configure OpenID Connect providers on **Admin -> Authentication**
 
 ## 3. Managing Service Accounts & API Keys (`/admin/users` & `/account/keys`)
 
-- **Personal API keys**: Any signed-in user can mint multiple named `pr_...` keys on **Integrate -> API keys** (`/account/keys/new`), with an optional expiration in days and an optional **read-only ceiling** (recommended for workstation package reads and LLM/MCP agents).
+- **Personal API keys**: Any signed-in user can mint multiple named `pr_...` keys on **Integrate -> API keys** (`/account/keys/new`), with an optional expiration in days and an optional **read-only ceiling** (recommended for workstation package reads and LLM/MCP agents). Existing personal and service-account keys can be regenerated in place on `/account/keys` or `/account/keys/<id>` (immediately invalidating the old secret while preserving the key's ID, name, ceiling, and audit log history).
 - **Service accounts for CI publishing**:
   - Create one non-interactive service account (`service:<username>`) per CI pipeline or repository owner on **Admin -> Users -> + New service account** (`/admin/users/service-accounts/new`).
   - Assign only the narrowest publish role(s) the pipeline needs (for example `publish:maven:releases` or a custom sub-path role), then click **Issue key** to mint a named `pr_...` key on `/account/keys/new`.

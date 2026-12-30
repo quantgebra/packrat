@@ -20,10 +20,18 @@
 <div class="minted-banner">
     <div class="minted-banner-head">
         <div>
+            {{#isRegenerated}}
+            <span class="badge success">Regenerated</span>
+            <strong class="minted-banner-title">A new secret was made for "{{name}}". Copy it now:</strong>
+            {{#isReadOnly}}<span class="badge info">read-only ceiling</span>{{/isReadOnly}}
+            <span class="muted">The previous secret stopped working immediately; only the new SHA-256 hash is stored.</span>
+            {{/isRegenerated}}
+            {{^isRegenerated}}
             <span class="badge success">Created</span>
             <strong class="minted-banner-title">The key "{{name}}" was made. Copy it now:</strong>
             {{#isReadOnly}}<span class="badge info">read-only ceiling</span>{{/isReadOnly}}
             <span class="muted">It is never shown again; only its SHA-256 hash is stored.</span>
+            {{/isRegenerated}}
         </div>
     </div>
     <div class="workbench-grid minted-banner-grid">
@@ -86,8 +94,14 @@
                 {{#isExpired}}<span class="badge failure">expired</span>{{/isExpired}}
             </td>
             <td class="mono-small nowrap-cell">{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
-            <td class="cell-right">
+            <td class="cell-right nowrap-cell">
                 <a class="button small" href="/account/keys/{{id}}">Permissions</a>
+                {{#canRegenerate}}
+                <form method="post" action="/account/keys/{{id}}/regenerate" class="inline">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <button class="small" data-confirm="Confirm regenerate">Regenerate</button>
+                </form>
+                {{/canRegenerate}}
                 <form method="post" action="/account/keys/{{id}}/revoke" class="inline">
                     <input type="hidden" name="_csrf" value="{{csrfToken}}">
                     <button class="small danger" data-confirm="Confirm revoke">Revoke</button>
@@ -173,8 +187,14 @@
                 {{#isExpired}}<span class="badge failure">expired</span>{{/isExpired}}
             </td>
             <td class="mono-small nowrap-cell">{{#lastUsed}}<time data-local datetime="{{iso}}">{{display}}</time>{{/lastUsed}}{{^lastUsed}}<span class="muted">never</span>{{/lastUsed}}</td>
-            <td class="cell-right">
+            <td class="cell-right nowrap-cell">
                 <a class="button small" href="/account/keys/{{id}}">Permissions</a>
+                {{#canRegenerate}}
+                <form method="post" action="/account/keys/{{id}}/regenerate" class="inline">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <button class="small" data-confirm="Confirm regenerate">Regenerate</button>
+                </form>
+                {{/canRegenerate}}
                 <form method="post" action="/account/keys/{{id}}/revoke" class="inline">
                     <input type="hidden" name="_csrf" value="{{csrfToken}}">
                     <button class="small danger" data-confirm="Confirm revoke">Revoke</button>

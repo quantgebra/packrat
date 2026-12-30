@@ -390,11 +390,9 @@ packrat/
 ├── packrat-cli/                # @quantgebra/packrat-cli — `packrat` command-line client
 │   ├── src/                    # Multi-profile config, transaction commands, provenance flags, buildinfo, Maven, PyPI
 │   └── tests/                  # CLI subprocess and live-server integration tests
-├── packrat-skills/             # @quantgebra/packrat-skills — bundled LLM agent skills & local installer
-│   ├── skills/                 # packrat-packages and packrat-server SKILL.md + progressive references
-│   └── tests/                  # Skill discovery and symlink installer tests
-└── scripts/
-    └── ci-publish-npm.mjs      # Monorepo version stamper and npm OIDC Trusted Publishing release script
+└── packrat-skills/             # @quantgebra/packrat-skills — bundled LLM agent skills & local installer
+    ├── skills/                 # packrat-packages and packrat-server SKILL.md + progressive references
+    └── tests/                  # Skill discovery and symlink installer tests
 ```
 
 ### Main packages
@@ -485,8 +483,8 @@ For persistent deployments, use [`docker/compose.yaml`](./docker/compose.yaml) (
 
 PackRat follows Semantic Versioning (`MAJOR.MINOR.PATCH`) synchronized across all three workspace packages (`@quantgebra/packrat-server`, `@quantgebra/packrat-cli`, and `@quantgebra/packrat-skills`):
 
-- **Tagged releases (`vX.Y.Z`)**: Pushing a `v*` Git tag publishes `X.Y.Z` under the `latest` dist-tag on npm via GitHub Actions OIDC Trusted Publishing and tags the container image as `X.Y.Z`, `X.Y`, and `latest`.
-- **Mainline builds (`main`)**: Every push to `main` after full SQLite and PostgreSQL verification publishes monotonic prerelease npm packages (`X.Y.Z-dev.<commitCount>.g<shortSha>`) under the `dev` dist-tag and builds container images stamped `X.Y.Z-<commitCount>-<shortSha>`.
+- **Mainline builds (`main`)**: Every push to `main` after full SQLite and PostgreSQL verification stamps monotonic `<MAJOR>.<MINOR>.<PATCH>` versions across all three workspace packages and the container image, publishing them transactionally to PackRat with sealed GitHub provenance and resolved lockfile dependencies.
+- **Promoted public releases**: Running the **Promote Release to Public npm & GHCR** workflow promotes a verified PackRat `<MAJOR>.<MINOR>.<PATCH>` release byte-for-byte to npmjs.org (via GitHub Actions OIDC Trusted Publishing) and GHCR, and tags `v<MAJOR>.<MINOR>.<PATCH>` on the source commit.
 - **Wire contracts**: Transaction reports (`packrat.v1.transaction`), generic artifact declarations (`packrat.v1.buildinfo`), Agent Skills Discovery (`/.well-known/agent-skills/index.json`), and `/mcp` JSON-RPC schemas carry explicit schema/version identifiers validated at client and server boundaries.
 
 ## Project Status

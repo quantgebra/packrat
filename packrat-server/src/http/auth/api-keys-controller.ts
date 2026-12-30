@@ -8,7 +8,8 @@ import * as requestEntityManagers from "@quantgebra/barnowl-http/RequestEntityMa
 import * as requestOrigin from "@quantgebra/barnowl-http/RequestOrigin.js";
 import {AuthError} from "@quantgebra/barnowl-auth/AuthError.js";
 import {AuthService} from "@quantgebra/barnowl-auth/AuthService.js";
-import type {ApiKeyRequest, NewApiKey} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
+import {ApiKeyAuthentication} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
+import type {ApiKeyRequest, ApiKeyRotateOptions, NewApiKey} from "@quantgebra/barnowl-auth/apikey/ApiKeyAuthentication.js";
 import {ApiKeyRecord} from "@quantgebra/barnowl-auth/apikey/ApiKeyRecord.js";
 import {OidcProviderRecord} from "@quantgebra/barnowl-auth/oidc/OidcProviderRecord.js";
 import {UserRecord} from "@quantgebra/barnowl-auth/UserRecord.js";
@@ -56,6 +57,7 @@ type KeyRowView = {
     expires: TimeView | null;
     isExpired: boolean;
     lastUsed: TimeView | null;
+    canRegenerate: boolean;
     csrfToken: string;
 };
 
@@ -75,11 +77,12 @@ type OwnerCardView = {
 };
 
 // =====================================================================================================================
-// a newly created API key revealed once right after minting.
+// a newly created or regenerated API key revealed once right after minting.
 type NewKeyView = {
     name: string;
     token: string;
     isReadOnly: boolean;
+    isRegenerated: boolean;
     installCommand: string;
 };
 
@@ -189,6 +192,14 @@ type KeyDetailView = {
     hasRoleTraces: boolean;
     auditEvents: KeyAuditEventView[];
     hasAuditEvents: boolean;
+    canRegenerate: boolean;
+    expiresInDaysText: string;
+    isLifetime30Days: boolean;
+    isLifetime90Days: boolean;
+    isLifetime365Days: boolean;
+    isLifetimeNever: boolean;
+    newKey: NewKeyView | null;
+    error: string | null;
     isAdministrator: boolean;
     csrfToken: string;
 };
@@ -232,6 +243,51 @@ export class ApiKeysController {
         const result: string = "mkdir -p ~/.config/packrat && install -m 600 /dev/null "
             + `~/.config/packrat/credentials.env && printf 'PACKRAT_API_KEY=%s\\n' '${token}' `
             + "> ~/.config/packrat/credentials.env";
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // format a newly created or regenerated secret for one-time reveal in the UI banner.
+    private static newKeyViewOf(newApiKey: NewApiKey, isRegenerated: boolean): NewKeyView {
+        const result: NewKeyView = {
+            name: newApiKey.key.name,
+            token: newApiKey.token,
+            isReadOnly: newApiKey.key.isReadOnly,
+            isRegenerated,
+            installCommand: ApiKeysController.installCommandFor(newApiKey.token),
+        };
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // whether actingUser may regenerate key's secret in place (their own key, or an active service account's for admins).
+    private static canRegenerateKey(
+        actingUser: UserRecord,
+        isAdministrator: boolean,
+        key: ApiKeyRecord,
+        owner: UserRecord | null,
+    ): boolean {
+        const isOwnKey: boolean = key.userId === actingUser.id;
+        const isOwnerServiceAccount: boolean = owner?.issuer === UserRecord.SERVICE_ISSUER;
+        const isOwnerDisabled: boolean = owner?.isDisabled === true;
+        const isAdminForServiceAccount: boolean = isAdministrator && isOwnerServiceAccount;
+        const isEligibleActor: boolean = isOwnKey || isAdminForServiceAccount;
+        const result: boolean = isEligibleActor && !isOwnerDisabled;
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // extract an optional lifetime override when expiresInDays was submitted; omit it to keep the key's duration.
+    private static rotateOptionsFromBody(body: unknown): ApiKeyRotateOptions {
+        let result: ApiKeyRotateOptions = {};
+        const hasObjectBody: boolean = typeof body === "object" && body !== null;
+        if (hasObjectBody) {
+            const fields: Map<string, unknown> = new Map(Object.entries(body as object));
+            const rawValue: unknown = fields.get("expiresInDays");
+            if (typeof rawValue === "string") {
+                result = {expiresInDays: ApiKeysController.daysIn(rawValue.trim())};
+            }
+        }
         return result;
     }
 
@@ -280,6 +336,8 @@ export class ApiKeysController {
         key: ApiKeyRecord,
         owner: UserRecord | null,
         ownerAccess: ResolvedRoleAccess,
+        actingUser: UserRecord,
+        isAdministrator: boolean,
         now: Date,
         csrfToken: string,
     ): KeyRowView {
@@ -289,6 +347,12 @@ export class ApiKeysController {
         const canPublish: boolean = effectivePaths.length > 0;
         const publishScopeSummary: string = ApiKeysController.summarizeRepositoryPaths(effectivePaths);
         const ownerRoleNames: string[] = ownerAccess.roleNames;
+        const canRegenerate: boolean = ApiKeysController.canRegenerateKey(
+            actingUser,
+            isAdministrator,
+            key,
+            owner,
+        );
         const result: KeyRowView = {
             id: key.id,
             prefix: key.prefix,
@@ -308,6 +372,7 @@ export class ApiKeysController {
             expires: timeViewModule.formatTime(key.expiresAt),
             isExpired,
             lastUsed: timeViewModule.formatTime(key.lastUsedAt),
+            canRegenerate,
             csrfToken,
         };
         return result;
@@ -508,6 +573,7 @@ export class ApiKeysController {
         result.get("/account/keys/:keyId", this.detail.bind(this));
         result.post("/account/keys", this.create.bind(this));
         result.post("/account/keys/service-accounts", this.createServiceAccount.bind(this));
+        result.post("/account/keys/:keyId/regenerate", this.regenerate.bind(this));
         result.post("/account/keys/:keyId/revoke", this.revoke.bind(this));
         result.get("/api/whoami", this.whoami.bind(this));
         return result;
@@ -572,6 +638,9 @@ export class ApiKeysController {
                     currentUser,
                     isAdministrator,
                     keyId,
+                    null,
+                    null,
+                    null,
                 ),
             );
             if (lookup.status === "found") {
@@ -640,12 +709,7 @@ export class ApiKeysController {
                             isAdministrator,
                             keyRequest,
                         );
-                        const newKeyView: NewKeyView = {
-                            name: newApiKey.key.name,
-                            token: newApiKey.token,
-                            isReadOnly: newApiKey.key.isReadOnly,
-                            installCommand: ApiKeysController.installCommandFor(newApiKey.token),
-                        };
+                        const newKeyView: NewKeyView = ApiKeysController.newKeyViewOf(newApiKey, false);
                         return this.inventoryViewOf(entityManager, req, currentUser, null, newKeyView);
                     },
                 );
@@ -704,6 +768,35 @@ export class ApiKeysController {
             await UserRoleRecord.setUserRoles(entityManager, serviceAccount, roles);
             return null;
         });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // POST /account/keys/:keyId/regenerate: replace an existing key's secret in place and reveal the new secret once.
+    private async regenerate(req: Request, res: Response): Promise<void> {
+        const shouldReturnToDetail: boolean = req.body?.returnTo === "detail";
+        if (shouldReturnToDetail) {
+            await this.regenerateOnDetail(req, res);
+        }
+        else {
+            const options: ApiKeyRotateOptions = ApiKeysController.rotateOptionsFromBody(req.body);
+            await this.runInventoryAction(
+                req,
+                res,
+                async (entityManager: EntityManager, currentUser: UserRecord): Promise<NewKeyView | null> => {
+                    const keyId: string = routeParams.routeParam(req, "keyId");
+                    const isAdministrator: boolean = req.auth?.isAdmin === true;
+                    const rotated: NewApiKey = await this.rotateKeyById(
+                        entityManager,
+                        currentUser,
+                        isAdministrator,
+                        keyId,
+                        options,
+                    );
+                    const result: NewKeyView = ApiKeysController.newKeyViewOf(rotated, true);
+                    return result;
+                },
+            );
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -784,6 +877,136 @@ export class ApiKeysController {
         else {
             res.status(401).json({error: "Unauthorized"});
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // rotate a key from /account/keys/:keyId and re-render the detail page with the one-time secret reveal banner.
+    private async regenerateOnDetail(req: Request, res: Response): Promise<void> {
+        const currentUser: UserRecord | undefined = req.authUser;
+        if (currentUser !== undefined) {
+            const keyId: string = routeParams.routeParam(req, "keyId");
+            const isAdministrator: boolean = req.auth?.isAdmin === true;
+            const options: ApiKeyRotateOptions = ApiKeysController.rotateOptionsFromBody(req.body);
+            let submittedDaysOverride: string | null = null;
+            if (typeof req.body?.expiresInDays === "string") {
+                submittedDaysOverride = req.body.expiresInDays.trim();
+            }
+            const requestEntityManager: EntityManager = requestEntityManagers.entityManagerOf<EntityManager>(res);
+
+            try {
+                const lookup: KeyDetailLookup = await requestEntityManager.transactional(
+                    async (entityManager: EntityManager): Promise<KeyDetailLookup> => {
+                        let outcome: KeyDetailLookup = {
+                            status: "not_found",
+                            view: null,
+                        };
+                        const existing: ApiKeyRecord | null = await ApiKeyRecord.findById(entityManager, keyId);
+                        if (existing !== null) {
+                            const isOwnKey: boolean = existing.userId === currentUser.id;
+                            const canViewKey: boolean = isOwnKey || isAdministrator;
+                            if (canViewKey) {
+                                const rotated: NewApiKey = await this.rotateKeyById(
+                                    entityManager,
+                                    currentUser,
+                                    isAdministrator,
+                                    keyId,
+                                    options,
+                                );
+                                const newKeyView: NewKeyView = ApiKeysController.newKeyViewOf(rotated, true);
+                                outcome = await this.keyDetailLookupOf(
+                                    entityManager,
+                                    req,
+                                    currentUser,
+                                    isAdministrator,
+                                    keyId,
+                                    newKeyView,
+                                    null,
+                                    null,
+                                );
+                            }
+                            else {
+                                outcome = {
+                                    status: "forbidden",
+                                    view: null,
+                                };
+                            }
+                        }
+                        return outcome;
+                    },
+                );
+                if (lookup.status === "found") {
+                    if (lookup.view !== null) {
+                        this.sendKeyDetail(req, res, lookup.view, 200);
+                    }
+                    else {
+                        res.status(404).send("Unknown API key.");
+                    }
+                }
+                else if (lookup.status === "forbidden") {
+                    res.status(403).send("Forbidden");
+                }
+                else {
+                    res.status(404).send("Unknown API key.");
+                }
+            }
+            catch (error: unknown) {
+                if (error instanceof AuthError) {
+                    const fallbackLookup: KeyDetailLookup = await requestEntityManager.transactional(
+                        (entityManager: EntityManager) => this.keyDetailLookupOf(
+                            entityManager,
+                            req,
+                            currentUser,
+                            isAdministrator,
+                            keyId,
+                            null,
+                            error.message,
+                            submittedDaysOverride,
+                        ),
+                    );
+                    if (fallbackLookup.status === "found" && fallbackLookup.view !== null) {
+                        const errorStatus: number = error.reason === "forbidden" ? 403 : 400;
+                        this.sendKeyDetail(req, res, fallbackLookup.view, errorStatus);
+                    }
+                    else if (fallbackLookup.status === "forbidden") {
+                        res.status(403).send("Forbidden");
+                    }
+                    else {
+                        res.status(404).send("Unknown API key.");
+                    }
+                }
+                else {
+                    throw error;
+                }
+            }
+        }
+        else {
+            res.status(403).send("Forbidden");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // load the target key and its owner inside the caller's transaction and rotate its secret in place.
+    private async rotateKeyById(
+        entityManager: EntityManager,
+        actingUser: UserRecord,
+        isAdministrator: boolean,
+        keyId: string,
+        options: ApiKeyRotateOptions,
+    ): Promise<NewApiKey> {
+        const key: ApiKeyRecord | null = await ApiKeyRecord.findById(entityManager, keyId);
+        if (key === null) {
+            throw new AuthError("not_found", "There is no such API key.");
+        }
+        const owner: UserRecord = await UserRecord.findByIdOrRefuse(entityManager, key.userId);
+        const result: NewApiKey = this.apiKeyService.rotateKey(
+            entityManager,
+            actingUser,
+            owner,
+            key,
+            isAdministrator,
+            options,
+        );
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -876,6 +1099,8 @@ export class ApiKeysController {
             key,
             keyOwners.get(key.userId) ?? null,
             accessByUserId.get(key.userId) ?? emptyAccess,
+            currentUser,
+            isAdministrator,
             now,
             csrfToken,
         ));
@@ -883,6 +1108,8 @@ export class ApiKeysController {
             key,
             keyOwners.get(key.userId) ?? null,
             accessByUserId.get(key.userId) ?? emptyAccess,
+            currentUser,
+            isAdministrator,
             now,
             csrfToken,
         ));
@@ -996,6 +1223,9 @@ export class ApiKeysController {
         currentUser: UserRecord,
         isAdministrator: boolean,
         keyId: string,
+        newKey: NewKeyView | null,
+        error: string | null,
+        expiresInDaysOverride: string | null,
     ): Promise<KeyDetailLookup> {
         let result: KeyDetailLookup = {
             status: "not_found",
@@ -1020,6 +1250,9 @@ export class ApiKeysController {
                     key,
                     owner,
                     creator,
+                    newKey,
+                    error,
+                    expiresInDaysOverride,
                 );
                 result = {
                     status: "found",
@@ -1046,6 +1279,9 @@ export class ApiKeysController {
         key: ApiKeyRecord,
         owner: UserRecord | null,
         creator: UserRecord | null,
+        newKey: NewKeyView | null,
+        error: string | null,
+        expiresInDaysOverride: string | null,
     ): Promise<KeyDetailView> {
         const ruleJsons: GrantRuleJsonType[] = await GrantRuleRecord.listRules(entityManager);
         const rules: GrantRule[] = ruleJsons.map((item) => GrantRule.fromJson(item));
@@ -1168,6 +1404,15 @@ export class ApiKeysController {
         const auditEvents: KeyAuditEventView[] = recentAuditEntities.map(
             (event) => ApiKeysController.auditEventViewOf(event),
         );
+        const canRegenerate: boolean = ApiKeysController.canRegenerateKey(
+            currentUser,
+            isAdministrator,
+            key,
+            owner,
+        );
+        const currentLifetimeDays: number | null = key.lifetimeDays(ApiKeyAuthentication.MAXIMUM_DAYS);
+        const defaultDaysText: string = currentLifetimeDays !== null ? String(currentLifetimeDays) : "";
+        const expiresInDaysText: string = expiresInDaysOverride !== null ? expiresInDaysOverride : defaultDaysText;
 
         const result: KeyDetailView = {
             id: key.id,
@@ -1196,6 +1441,14 @@ export class ApiKeysController {
             hasRoleTraces: roleTraces.length > 0,
             auditEvents,
             hasAuditEvents: auditEvents.length > 0,
+            canRegenerate,
+            expiresInDaysText,
+            isLifetime30Days: expiresInDaysText === "30",
+            isLifetime90Days: expiresInDaysText === "90",
+            isLifetime365Days: expiresInDaysText === "365",
+            isLifetimeNever: expiresInDaysText === "",
+            newKey,
+            error,
             isAdministrator,
             csrfToken: req.loginSession?.csrfToken ?? "",
         };
