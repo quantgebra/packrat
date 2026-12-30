@@ -1,6 +1,6 @@
 {
   "name": "@quantgebra/packrat-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "description": "Command-line client for the PackRat artifact repository: multi-profile authentication, API key inspection, upload transactions, buildinfo, Maven settings, PyPI helpers, and generic artifact downloads",
   "repository": {

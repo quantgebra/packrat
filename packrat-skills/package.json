@@ -1,6 +1,6 @@
 {
   "name": "@quantgebra/packrat-skills",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "description": "Official LLM agent skills for PackRat: packrat-packages (consuming and publishing artifacts via package managers and CLI transactions) and packrat-server (deploying, administering, and automating PackRat via REST and MCP)",
   "repository": {

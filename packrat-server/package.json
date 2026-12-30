@@ -1,6 +1,6 @@
 {
   "name": "@quantgebra/packrat-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "description": "PackRat artifact repository server: Web UI, Maven, npm, NuGet, PyPI, OCI, and generic package registries, Streamable HTTP MCP server, and BarnOwl OIDC/local/API-key auth & RBAC",
   "repository": {
