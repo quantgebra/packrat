@@ -9,16 +9,22 @@ import {OciTransactionParticipant} from "@/modules/oci/oci-transaction-participa
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
 
 // =====================================================================================================================
-const ociModuleOptionsSchema: z.ZodType<Record<string, never>> = z.strictObject({});
+// optional configuration body accepted by the OCI module factory.
+const OciModuleOptionsSchema = z.strictObject({
+    maxBlobBytes: z.number().int().positive().optional(),
+});
+
+export type OciModuleOptions = z.infer<typeof OciModuleOptionsSchema>;
 
 // =====================================================================================================================
 // validate the module body and build its registry under the server's data root.
 export function createOciModule(config: unknown, context: ModuleBootSettings): OciModule {
-    const parsed: z.ZodSafeParseResult<Record<string, never>> = ociModuleOptionsSchema.safeParse(config);
+    const parsed: z.ZodSafeParseResult<OciModuleOptions> = OciModuleOptionsSchema.safeParse(config);
     if (!parsed.success) {
         throw new Error(`invalid_module_config: ${context.source}`);
     }
-    const result: OciModule = new OciModule(path.join(context.dataRoot, "oci"));
+    const maxBlobBytes: number = parsed.data.maxBlobBytes ?? OciRepository.DEFAULT_MAXIMUM_BLOB_BYTES;
+    const result: OciModule = new OciModule(path.join(context.dataRoot, "oci"), maxBlobBytes);
     return result;
 }
 
@@ -43,8 +49,8 @@ export class OciModule implements PackRatModule {
     readonly participants: TransactionParticipant[];
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(root: string) {
-        this.ociRepository = new OciRepository(root);
+    constructor(root: string, maximumBlobBytes: number = OciRepository.DEFAULT_MAXIMUM_BLOB_BYTES) {
+        this.ociRepository = new OciRepository(root, maximumBlobBytes);
         this.publishers = [];
         this.participants = [new OciTransactionParticipant(this.ociRepository)];
     }

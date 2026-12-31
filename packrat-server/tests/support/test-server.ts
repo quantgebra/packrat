@@ -17,6 +17,7 @@ import {TransactionClient} from "@/tests/support/transactions/transaction-client
 // optional per-test HTTP server overrides for TestServer.create.
 export type TestServerOptions = {
     trustProxy?: TrustProxySetting;
+    ociMaxBlobBytes?: number;
 };
 
 // =====================================================================================================================
@@ -33,6 +34,10 @@ export class TestServer {
         await testDatabase.reset();
         const tempRoot: string = await fs.mkdtemp(path.join(os.tmpdir(), "packrat-http-test-"));
         try {
+            let ociConfig: Record<string, unknown> = {};
+            if (options.ociMaxBlobBytes !== undefined) {
+                ociConfig = {maxBlobBytes: options.ociMaxBlobBytes};
+            }
             const serverConfig: ServerConfig = new ServerConfig({
                 core: {
                     trustProxy: options.trustProxy,
@@ -49,7 +54,7 @@ export class TestServer {
                     npm: {},
                     pypi: {},
                     artifacts: {},
-                    oci: {},
+                    oci: ociConfig,
                 },
             });
             const main: Main = new Main(serverConfig, {database: testDatabase});

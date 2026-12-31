@@ -60,7 +60,7 @@ export class ExpressRequestFacts implements RequestFacts {
             method: req.method,
             path: req.originalUrl || req.path,
             statusCode: res?.statusCode ?? null,
-            ip: req.ip || req.socket?.remoteAddress || null,
+            ip: (req.socket ? req.ip : null) || req.socket?.remoteAddress || null,
             userAgent: req.get("user-agent") || null,
             latencyMs: req.requestStartedAt ? Math.max(Date.now() - req.requestStartedAt, 0) : null,
         };

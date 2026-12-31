@@ -239,6 +239,10 @@ describe("module factories", () => {
         expect(artifacts.publishers.map((publisher) => publisher.moduleName)).toEqual(["artifacts"]);
         expect(oci.publishers).toEqual([]);
         expect(oci.mounts().map((mount) => mount.path)).toEqual(["/oci/main"]);
+        expect(ociModule.createOciModule({maxBlobBytes: 4096}, context).mounts().map((mount) => mount.path)).toEqual([
+            "/oci/main",
+        ]);
+        expect(() => ociModule.createOciModule({maxBlobBytes: 0}, context)).toThrow("invalid_module_config: <test>");
     });
 
     it("builds a module from its config entry through the registry", () => {

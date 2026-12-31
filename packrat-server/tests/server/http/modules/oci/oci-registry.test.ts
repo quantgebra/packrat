@@ -1,5 +1,8 @@
 // the OCI registry contract, exercised through real HTTP requests, transactional /v2/transactions/:id/<repo>/...
 // staging, generated credentials, and content digests.
+import * as crypto from "node:crypto";
+import * as http from "node:http";
+import type {AddressInfo} from "node:net";
 import request from "supertest";
 import type {Express} from "express";
 import {afterAll, describe, expect, it} from "vitest";
@@ -7,6 +10,16 @@ import {OciDigest} from "@/modules/oci/oci-digest";
 import {TestServer} from "@/tests/support/test-server";
 import * as testUtils from "@/tests/support/test-utils";
 import * as uploadKeyFixture from "@/tests/support/upload-key-fixture";
+
+// =====================================================================================================================
+// summary of an HTTP response returned by a raw streamed OCI blob request.
+type StreamedHttpResponse = {
+    statusCode: number;
+    headers: http.IncomingHttpHeaders;
+    bodyBytes: number;
+    bodySha256: string;
+    bodyText: string;
+};
 
 // =====================================================================================================================
 // open a new transaction using the given API key and return its transaction ID.
@@ -116,6 +129,138 @@ async function publishManifest(
 // read the protocol error code from an OCI error envelope.
 function errorCode(response: request.Response): string {
     const result: string = response.body.errors[0].code;
+    return result;
+}
+
+// =====================================================================================================================
+// stream totalBytes in chunkBytes slices over HTTP Transfer-Encoding: chunked without holding the full blob in memory.
+async function streamChunkedUpload(
+    port: number,
+    method: "PATCH" | "POST" | "PUT",
+    requestPath: string,
+    apiKey: string,
+    totalBytes: number,
+    chunkBytes: number,
+): Promise<{sentDigest: OciDigest; response: StreamedHttpResponse}> {
+    const chunkTemplate: Buffer = Buffer.alloc(chunkBytes);
+    for (let index = 0; index < chunkTemplate.length; index += 1) {
+        chunkTemplate[index] = (index * 31 + 7) & 0xff;
+    }
+    const sentHash: crypto.Hash = crypto.createHash("sha256");
+    const response: StreamedHttpResponse = await new Promise<StreamedHttpResponse>((resolve, reject) => {
+        const basicAuth: string = Buffer.from(`token:${apiKey}`, "utf8").toString("base64");
+        const outgoing: http.ClientRequest = http.request(
+            {
+                host: "127.0.0.1",
+                port,
+                method,
+                path: requestPath,
+                headers: {
+                    "Authorization": `Basic ${basicAuth}`,
+                    "Content-Type": "application/octet-stream",
+                },
+            },
+            (incoming: http.IncomingMessage) => {
+                const bodyHash: crypto.Hash = crypto.createHash("sha256");
+                const textParts: Buffer[] = [];
+                let bodyBytes: number = 0;
+                incoming.on("data", (rawChunk: Buffer | string) => {
+                    const chunk: Buffer = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+                    bodyBytes += chunk.length;
+                    bodyHash.update(chunk);
+                    if (bodyBytes <= 65536) {
+                        textParts.push(chunk);
+                    }
+                });
+                incoming.on("end", () => {
+                    resolve({
+                        statusCode: incoming.statusCode ?? 0,
+                        headers: incoming.headers,
+                        bodyBytes,
+                        bodySha256: bodyHash.digest("hex"),
+                        bodyText: Buffer.concat(textParts).toString("utf8"),
+                    });
+                });
+                incoming.on("error", reject);
+            },
+        );
+        outgoing.on("error", reject);
+
+        const writeMore = (): void => {
+            let isPausedForDrain: boolean = false;
+            while (remaining > 0 && !isPausedForDrain) {
+                const sliceLength: number = Math.min(remaining, chunkTemplate.length);
+                const slice: Buffer = sliceLength === chunkTemplate.length
+                    ? chunkTemplate
+                    : chunkTemplate.subarray(0, sliceLength);
+                sentHash.update(slice);
+                remaining -= sliceLength;
+                const canContinue: boolean = outgoing.write(slice);
+                if (!canContinue && remaining > 0) {
+                    isPausedForDrain = true;
+                    outgoing.once("drain", writeMore);
+                }
+            }
+            if (remaining === 0) {
+                outgoing.end();
+            }
+        };
+
+        let remaining: number = totalBytes;
+        writeMore();
+    });
+    const sentDigest: OciDigest = OciDigest.fromSha256(sentHash.digest("hex"));
+    return {sentDigest, response};
+}
+
+// =====================================================================================================================
+// stream a GET download over HTTP and hash it incrementally without holding the response body in memory.
+async function streamDownloadDigest(
+    port: number,
+    requestPath: string,
+    apiKey: string,
+    extraHeaders: Record<string, string> = {},
+): Promise<StreamedHttpResponse> {
+    const result: StreamedHttpResponse = await new Promise<StreamedHttpResponse>((resolve, reject) => {
+        const basicAuth: string = Buffer.from(`token:${apiKey}`, "utf8").toString("base64");
+        const outgoing: http.ClientRequest = http.request(
+            {
+                host: "127.0.0.1",
+                port,
+                method: "GET",
+                path: requestPath,
+                headers: {
+                    "Authorization": `Basic ${basicAuth}`,
+                    ...extraHeaders,
+                },
+            },
+            (incoming: http.IncomingMessage) => {
+                const bodyHash: crypto.Hash = crypto.createHash("sha256");
+                const smallChunks: Buffer[] = [];
+                let bodyBytes: number = 0;
+                incoming.on("data", (rawChunk: Buffer | string) => {
+                    const chunk: Buffer = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+                    bodyBytes += chunk.length;
+                    bodyHash.update(chunk);
+                    if (bodyBytes <= 65536) {
+                        smallChunks.push(chunk);
+                    }
+                });
+                incoming.on("end", () => {
+                    resolve({
+                        statusCode: incoming.statusCode ?? 0,
+                        headers: incoming.headers,
+                        bodyBytes,
+                        bodySha256: bodyHash.digest("hex"),
+                        bodyText: Buffer.concat(smallChunks).toString("utf8"),
+                    });
+                });
+                incoming.on("error", reject);
+            },
+        );
+        outgoing.on("error", reject);
+        outgoing.end();
+    });
     return result;
 }
 
@@ -870,5 +1015,174 @@ describe("OCI distribution registry", () => {
             .auth("token", teamKey)
             .expect(400);
         expect(errorCode(invalidName)).toBe("NAME_INVALID");
+    });
+
+    it("streams >64 MiB monolithic Buildx PATCH uploads and downloads without hitting an in-memory body limit", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase);
+        const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const txnId: string = await openTransaction(testServer.app, key);
+        const repositoryName: string = "quantelligent/ops-worker-norgate";
+
+        const started: request.Response = await request(testServer.app)
+            .post(`/v2/transactions/${txnId}/${repositoryName}/blobs/uploads/`)
+            .auth("token", key)
+            .expect(202);
+        const uploadLocation: string = started.headers.location;
+
+        const listener: http.Server = await new Promise<http.Server>((resolve) => {
+            const server: http.Server = testServer.app.listen(0, "127.0.0.1", () => resolve(server));
+        });
+        try {
+            const port: number = (listener.address() as AddressInfo).port;
+            // 68 MiB exceeds the former 64 MiB express.raw ceiling while streaming in 1 MiB slices
+            const totalLayerBytes: number = 68 * 1024 * 1024;
+            const patchOutcome: {sentDigest: OciDigest; response: StreamedHttpResponse} = await streamChunkedUpload(
+                port,
+                "PATCH",
+                uploadLocation,
+                key,
+                totalLayerBytes,
+                1024 * 1024,
+            );
+            expect(patchOutcome.response.statusCode, patchOutcome.response.bodyText).toBe(202);
+            expect(patchOutcome.response.headers.range).toBe(`0-${totalLayerBytes - 1}`);
+
+            // Buildx completes a streamed monolithic PATCH with an empty-body PUT ?digest=sha256:...
+            await request(testServer.app)
+                .put(uploadLocation)
+                .query({digest: patchOutcome.sentDigest.value})
+                .auth("token", key)
+                .expect(201)
+                .expect("Docker-Content-Digest", patchOutcome.sentDigest.value);
+
+            await commitTransaction(testServer.app, key, txnId);
+
+            // full streamed GET download matches exact byte length and SHA-256 digest
+            const downloaded: StreamedHttpResponse = await streamDownloadDigest(
+                port,
+                `/v2/${repositoryName}/blobs/${patchOutcome.sentDigest.value}`,
+                key,
+            );
+            expect(downloaded.statusCode).toBe(200);
+            expect(downloaded.bodyBytes).toBe(totalLayerBytes);
+            expect(`sha256:${downloaded.bodySha256}`).toBe(patchOutcome.sentDigest.value);
+
+            // byte-range read past the 64 MiB boundary succeeds cleanly
+            const highOffsetStart: number = 66 * 1024 * 1024;
+            const highOffsetEnd: number = highOffsetStart + 15;
+            const ranged: StreamedHttpResponse = await streamDownloadDigest(
+                port,
+                `/v2/${repositoryName}/blobs/${patchOutcome.sentDigest.value}`,
+                key,
+                {Range: `bytes=${highOffsetStart}-${highOffsetEnd}`},
+            );
+            expect(ranged.statusCode).toBe(206);
+            expect(ranged.bodyBytes).toBe(16);
+            expect(ranged.headers["content-range"]).toBe(`bytes ${highOffsetStart}-${highOffsetEnd}/${totalLayerBytes}`);
+        }
+        finally {
+            await new Promise<void>((resolve, reject) => {
+                listener.close((error) => {
+                    if (error) {
+                        reject(error);
+                    }
+                    else {
+                        resolve();
+                    }
+                });
+            });
+        }
+    });
+
+    it("supports single-POST ?digest uploads, rolls back .part files on 413 SIZE_INVALID and 416 range mismatches, and allows resumption", async () => {
+        const testServer: TestServer = await TestServer.create(testUtils.testDatabase, {
+            ociMaxBlobBytes: 2048,
+        });
+        const key: string = await uploadKeyFixture.createUploadKey(testUtils.testDatabase);
+        const txnId: string = await openTransaction(testServer.app, key);
+        const repositoryName: string = "team/bounded";
+
+        // single-POST monolithic upload with ?digest= succeeds within the configured maxBlobBytes ceiling
+        const singlePostBytes: Buffer = Buffer.alloc(1024, 0x41);
+        const singlePostDigest: OciDigest = OciDigest.fromBytes(singlePostBytes);
+        await request(testServer.app)
+            .post(`/v2/transactions/${txnId}/${repositoryName}/blobs/uploads/`)
+            .query({digest: singlePostDigest.value})
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .send(singlePostBytes)
+            .expect(201)
+            .expect("Docker-Content-Digest", singlePostDigest.value);
+
+        // open a resumable upload session and write an initial 1024-byte chunk
+        const started: request.Response = await request(testServer.app)
+            .post(`/v2/transactions/${txnId}/${repositoryName}/blobs/uploads/`)
+            .auth("token", key)
+            .expect(202);
+        const location: string = started.headers.location;
+        const firstHalf: Buffer = Buffer.alloc(1024, 0x52);
+        await request(testServer.app)
+            .patch(location)
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .send(firstHalf)
+            .expect(202)
+            .expect("Range", "0-1023");
+
+        // Content-Range declaring bytes beyond maxBlobBytes fails fast with 413 SIZE_INVALID
+        const declaredTooLarge: request.Response = await request(testServer.app)
+            .patch(location)
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .set("Content-Range", "bytes 1024-2523")
+            .send(Buffer.alloc(1500, 0x7a))
+            .expect(413);
+        expect(errorCode(declaredTooLarge)).toBe("SIZE_INVALID");
+
+        // un-ranged streamed PATCH exceeding maxBlobBytes mid-stream returns 413 SIZE_INVALID and truncates .part back to 1024
+        const streamedTooLarge: request.Response = await request(testServer.app)
+            .patch(location)
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .send(Buffer.alloc(1500, 0x7a))
+            .expect(413);
+        expect(errorCode(streamedTooLarge)).toBe("SIZE_INVALID");
+
+        // Content-Range whose declared length disagrees with actual streamed bytes fails with 416 and rolls back to 1024
+        const mismatchedLength: request.Response = await request(testServer.app)
+            .patch(location)
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .set("Content-Range", "bytes 1024-1123")
+            .send(Buffer.alloc(50, 0x33))
+            .expect(416);
+        expect(errorCode(mismatchedLength)).toBe("BLOB_UPLOAD_INVALID");
+
+        // upload offset remains intact at 1024 bytes so the client can resume and finish cleanly
+        await request(testServer.app)
+            .get(location)
+            .auth("token", key)
+            .expect(204)
+            .expect("Range", "0-1023");
+
+        const secondHalf: Buffer = Buffer.alloc(512, 0x63);
+        const combined: Buffer = Buffer.concat([firstHalf, secondHalf]);
+        const combinedDigest: OciDigest = OciDigest.fromBytes(combined);
+        await request(testServer.app)
+            .put(location)
+            .query({digest: combinedDigest.value})
+            .auth("token", key)
+            .set("Content-Type", "application/octet-stream")
+            .send(secondHalf)
+            .expect(201)
+            .expect("Docker-Content-Digest", combinedDigest.value);
+
+        await commitTransaction(testServer.app, key, txnId);
+        await request(testServer.app)
+            .get(`/v2/${repositoryName}/blobs/${combinedDigest.value}`)
+            .auth("token", key)
+            .expect(200)
+            .expect("Content-Length", String(combined.length))
+            .expect(combined);
     });
 });

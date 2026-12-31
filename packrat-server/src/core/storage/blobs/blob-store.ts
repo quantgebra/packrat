@@ -91,10 +91,25 @@ export class BlobStore {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // whether an intact blob is stored at this address; a damaged one counts as absent so it is written again.
+    // whether an intact blob is stored at this address, verified by streaming so multi-GB layers never load into RAM.
     private async isIntact(sha256: string): Promise<boolean> {
-        const bytes: Buffer | null = await fs.readFile(this.location(sha256)).catch(() => null);
-        const result: boolean = bytes !== null && BlobStore.address(bytes) === sha256;
+        const filePath: string = this.location(sha256);
+        let result: boolean = false;
+        const stats: Stats | null = await fs.stat(filePath).catch(() => null);
+        if (stats !== null && stats.isFile()) {
+            try {
+                const hash: crypto.Hash = crypto.createHash("sha256");
+                const input: nodeFs.ReadStream = nodeFs.createReadStream(filePath);
+                for await (const chunk of input) {
+                    const bytes: Buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                    hash.update(bytes);
+                }
+                result = hash.digest("hex") === sha256;
+            }
+            catch {
+                result = false;
+            }
+        }
         return result;
     }
 
@@ -170,6 +185,24 @@ export class BlobStore {
         const result: Buffer = await fs.readFile(this.location(sha256));
         if (BlobStore.address(result) !== sha256) {
             throw new Error("blob_corrupted");
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // open a readable file stream for a stored blob (or an inclusive byte range) without buffering the blob in memory.
+    async openReadStream(sha256: string, range?: {start: number; end: number}): Promise<nodeFs.ReadStream> {
+        const filePath: string = this.location(sha256);
+        await fs.stat(filePath);
+        let result: nodeFs.ReadStream;
+        if (range !== undefined) {
+            result = nodeFs.createReadStream(filePath, {
+                start: range.start,
+                end: range.end,
+            });
+        }
+        else {
+            result = nodeFs.createReadStream(filePath);
         }
         return result;
     }

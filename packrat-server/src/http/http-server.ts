@@ -264,9 +264,14 @@ export class HttpServer {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // whether a path is inside one of the repositories the modules serve now.
+    // whether a path is inside one of the repositories or native wire-protocol namespaces (/v2) the modules serve now.
     private isRepositoryPath(pathName: string): boolean {
-        const result: boolean = this.packRatServer.mounts().some((mount) => pathName === mount.path || pathName.startsWith(`${mount.path}/`));
+        const isOciV2Path: boolean = this.enabledModules.has("oci")
+            && (pathName === "/v2" || pathName.startsWith("/v2/"));
+        const result: boolean = isOciV2Path
+            || this.packRatServer.mounts().some(
+                (mount) => pathName === mount.path || pathName.startsWith(`${mount.path}/`),
+            );
         return result;
     }
 

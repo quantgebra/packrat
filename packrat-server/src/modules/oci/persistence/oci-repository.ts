@@ -1,6 +1,8 @@
 // the OCI registry's domain operations: content-addressed blobs, resumable uploads, immutable manifests and mutable tags.
+import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import {Readable} from "node:stream";
 import * as z from "zod";
 import type {EntityManager} from "@mikro-orm/sql";
 import {BlobStore} from "@/core/storage/blobs/blob-store";
@@ -27,6 +29,15 @@ import {TransactionOciTagEntity} from "@/modules/oci/persistence/transaction-oci
 export type OciTagPage = {
     tags: string[];
     hasMore: boolean;
+};
+
+// =====================================================================================================================
+// a validated Content-Range header on a chunked OCI blob upload request.
+export type OciUploadRange = {
+    start: number;
+    end: number;
+    expectedLength: number;
+    rawHeader: string;
 };
 
 // =====================================================================================================================
@@ -105,11 +116,36 @@ export class OciRepository {
     // =================================================================================================================
     // CLASS
     // =================================================================================================================
+    // default 10 GiB per-blob ceiling when streaming OCI layers directly to disk.
+    static readonly DEFAULT_MAXIMUM_BLOB_BYTES: number = 10 * 1024 * 1024 * 1024;
+
     private static readonly REPOSITORY_NAME_REGEXP: RegExp =
         /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*)*$/;
 
     // maximum size of an image config JSON blob inspected for fallback org.opencontainers.image.* Labels.
     private static readonly MAXIMUM_CONFIG_BLOB_BYTES: number = 1024 * 1024;
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // write every byte of chunk to handle starting at position, handling partial kernel writes.
+    private static async writeAllAtOffset(
+        handle: fs.FileHandle,
+        chunk: Buffer,
+        position: number,
+    ): Promise<void> {
+        let writtenOffset: number = 0;
+        while (writtenOffset < chunk.length) {
+            const writeResult: {bytesWritten: number} = await handle.write(
+                chunk,
+                writtenOffset,
+                chunk.length - writtenOffset,
+                position + writtenOffset,
+            );
+            if (writeResult.bytesWritten <= 0) {
+                throw new Error("oci_upload_short_write");
+            }
+            writtenOffset += writeResult.bytesWritten;
+        }
+    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // copy string-valued entries from an optional Docker/OCI config Labels map into target.
@@ -176,11 +212,14 @@ export class OciRepository {
     private readonly blobStore: BlobStore;
     // temporary files receiving resumable uploads.
     private readonly uploadRoot: string;
+    // maximum total bytes allowed for a single uploaded OCI blob.
+    private readonly maximumBlobBytes: number;
 
     // -----------------------------------------------------------------------------------------------------------------
-    constructor(root: string) {
+    constructor(root: string, maximumBlobBytes: number = OciRepository.DEFAULT_MAXIMUM_BLOB_BYTES) {
         this.blobStore = new BlobStore(path.join(root, "blobs"));
         this.uploadRoot = path.join(root, "uploads");
+        this.maximumBlobBytes = maximumBlobBytes;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -198,6 +237,20 @@ export class OciRepository {
     // read bytes and verify them against their content address.
     async readBlob(digest: OciDigest): Promise<Buffer> {
         const result: Buffer = await this.blobStore.get(digest.hex);
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // open a readable file stream for a blob (or an inclusive byte range) so large OCI layer pulls stay constant-memory.
+    async openBlobStream(
+        digest: OciDigest,
+        range: {start: number; end: number} | null,
+    ): Promise<nodeFs.ReadStream> {
+        let rangeOption: {start: number; end: number} | undefined;
+        if (range !== null) {
+            rangeOption = range;
+        }
+        const result: nodeFs.ReadStream = await this.blobStore.openReadStream(digest.hex, rangeOption);
         return result;
     }
 
@@ -243,11 +296,188 @@ export class OciRepository {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // append the next chunk at the current offset, checking Content-Range when the client supplies it.
-    async appendUpload(upload: OciUploadEntity, bytes: Buffer, contentRange: string | undefined): Promise<void> {
-        this.checkContentRange(upload, bytes, contentRange);
-        await fs.appendFile(this.uploadPath(upload.id), bytes);
-        upload.recordAppend(bytes.length);
+    // validate an optional Content-Range header against the upload's current offset and blob size ceiling before I/O.
+    parseUploadContentRange(currentSize: number, contentRange: string | undefined): OciUploadRange | null {
+        let result: OciUploadRange | null = null;
+        if (contentRange !== undefined) {
+            const match: RegExpMatchArray | null = contentRange.trim().match(/^(?:bytes\s+)?(\d+)-(\d+)$/);
+            if (match === null) {
+                throw new OciError(416, "BLOB_UPLOAD_INVALID", "The Content-Range is invalid.", contentRange);
+            }
+            const start: number = Number(match[1]);
+            const end: number = Number(match[2]);
+            const isValidBounds: boolean = Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start;
+            if (!isValidBounds) {
+                throw new OciError(416, "BLOB_UPLOAD_INVALID", "The Content-Range is invalid.", contentRange);
+            }
+            if (start !== currentSize) {
+                throw new OciError(
+                    416,
+                    "BLOB_UPLOAD_INVALID",
+                    "The chunk does not begin at the upload's current offset.",
+                    contentRange,
+                );
+            }
+            const expectedLength: number = end - start + 1;
+            if (currentSize + expectedLength > this.maximumBlobBytes) {
+                throw new OciError(
+                    413,
+                    "SIZE_INVALID",
+                    "The request body exceeds the registry's limit.",
+                    String(this.maximumBlobBytes),
+                );
+            }
+            result = {
+                start,
+                end,
+                expectedLength,
+                rawHeader: contentRange,
+            };
+        }
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // stream incoming upload bytes straight to the temporary .part file outside any database transaction, rolling back
+    // to expectedOffset on range mismatch, premature stream abort, or blob-size limit overflow.
+    async appendUploadStream(
+        uploadId: string,
+        expectedOffset: number,
+        source: AsyncIterable<Buffer | string>,
+        range: OciUploadRange | null,
+        isStreamComplete?: () => boolean,
+    ): Promise<number> {
+        let handle: fs.FileHandle;
+        try {
+            handle = await fs.open(this.uploadPath(uploadId), "r+");
+        }
+        catch (error: unknown) {
+            const code: unknown = typeof error === "object" && error !== null
+                ? (error as {code?: unknown}).code
+                : undefined;
+            if (code === "ENOENT") {
+                throw new OciError(404, "BLOB_UPLOAD_UNKNOWN", "The blob upload is unknown.", uploadId);
+            }
+            throw error;
+        }
+
+        let bytesWritten: number = 0;
+        let shouldRollbackOnError: boolean = false;
+        try {
+            const initialStats: {size: number} = await handle.stat();
+            if (initialStats.size !== expectedOffset) {
+                throw new OciError(
+                    416,
+                    "BLOB_UPLOAD_INVALID",
+                    "The chunk does not begin at the upload's current offset.",
+                    String(initialStats.size),
+                );
+            }
+            shouldRollbackOnError = true;
+
+            let chunkIterable: AsyncIterable<Buffer | string> = source;
+            if (source instanceof Readable) {
+                chunkIterable = source.iterator({destroyOnReturn: false}) as AsyncIterable<Buffer | string>;
+            }
+
+            for await (const rawChunk of chunkIterable) {
+                let chunk: Buffer;
+                if (Buffer.isBuffer(rawChunk)) {
+                    chunk = rawChunk;
+                }
+                else {
+                    chunk = Buffer.from(rawChunk);
+                }
+                if (chunk.length > 0) {
+                    const nextUploadSize: number = expectedOffset + bytesWritten + chunk.length;
+                    if (nextUploadSize > this.maximumBlobBytes) {
+                        throw new OciError(
+                            413,
+                            "SIZE_INVALID",
+                            "The request body exceeds the registry's limit.",
+                            String(this.maximumBlobBytes),
+                        );
+                    }
+                    if (range !== null && bytesWritten + chunk.length > range.expectedLength) {
+                        throw new OciError(
+                            416,
+                            "BLOB_UPLOAD_INVALID",
+                            "The chunk does not begin at the upload's current offset.",
+                            range.rawHeader,
+                        );
+                    }
+                    await OciRepository.writeAllAtOffset(
+                        handle,
+                        chunk,
+                        expectedOffset + bytesWritten,
+                    );
+                    bytesWritten += chunk.length;
+                }
+            }
+
+            if (isStreamComplete !== undefined && !isStreamComplete()) {
+                throw new OciError(
+                    400,
+                    "BLOB_UPLOAD_INVALID",
+                    "The blob upload stream ended before completion.",
+                    uploadId,
+                );
+            }
+            if (range !== null && bytesWritten !== range.expectedLength) {
+                throw new OciError(
+                    416,
+                    "BLOB_UPLOAD_INVALID",
+                    "The chunk does not begin at the upload's current offset.",
+                    range.rawHeader,
+                );
+            }
+        }
+        catch (error: unknown) {
+            if (shouldRollbackOnError) {
+                await handle.truncate(expectedOffset).catch(() => undefined);
+            }
+            throw error;
+        }
+        finally {
+            await handle.close();
+        }
+        return bytesWritten;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // record a completed disk stream append in the database, verifying the upload offset did not race concurrently.
+    async recordStreamedAppend(
+        entityManager: EntityManager,
+        id: string,
+        transactionId: string,
+        repositoryName: string,
+        expectedOffset: number,
+        bytesWritten: number,
+    ): Promise<OciUploadEntity> {
+        const current: OciUploadEntity = await this.transactionUpload(
+            entityManager,
+            id,
+            transactionId,
+            repositoryName,
+        );
+        if (current.size !== expectedOffset) {
+            throw new OciError(
+                416,
+                "BLOB_UPLOAD_INVALID",
+                "The chunk does not begin at the upload's current offset.",
+                String(current.size),
+            );
+        }
+        if (bytesWritten > 0) {
+            current.recordAppend(bytesWritten);
+        }
+        return current;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // restore the temporary .part file back to expectedOffset if database commit after disk streaming fails.
+    async rollbackUploadFileOffset(uploadId: string, expectedOffset: number): Promise<void> {
+        await fs.truncate(this.uploadPath(uploadId), expectedOffset).catch(() => undefined);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -1083,24 +1313,6 @@ export class OciRepository {
         }
         if (content.size !== descriptor.size) {
             throw new OciError(400, "MANIFEST_INVALID", "A descriptor size does not match its content.", descriptor.digest.value);
-        }
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // an optional chunk range must begin at the current upload offset and describe exactly the supplied bytes.
-    private checkContentRange(upload: OciUploadEntity, bytes: Buffer, contentRange: string | undefined): void {
-        if (contentRange !== undefined) {
-            const match: RegExpMatchArray | null = contentRange.trim().match(/^(?:bytes\s+)?(\d+)-(\d+)$/);
-            if (match === null) {
-                throw new OciError(416, "BLOB_UPLOAD_INVALID", "The Content-Range is invalid.", contentRange);
-            }
-            const start: number = Number(match[1]);
-            const end: number = Number(match[2]);
-            const isExpectedStart: boolean = start === upload.size;
-            const isExpectedLength: boolean = end === start + bytes.length - 1;
-            if (!isExpectedStart || !isExpectedLength) {
-                throw new OciError(416, "BLOB_UPLOAD_INVALID", "The chunk does not begin at the upload's current offset.", contentRange);
-            }
         }
     }
 

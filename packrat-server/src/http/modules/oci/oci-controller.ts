@@ -1,5 +1,7 @@
 // the OCI Distribution Specification HTTP API under /v2: read-only pulls on /v2/<repo>/..., and transactional staging
 // pushes (with intra-transaction Buildx/ORAS reads) under /v2/transactions/:id/<repo>/... promoted atomically on commit.
+import * as nodeFs from "node:fs";
+import * as streamPromises from "node:stream/promises";
 import express from "express";
 import type {NextFunction, Request, RequestHandler, Response} from "express";
 import type {EntityManager} from "@mikro-orm/sql";
@@ -15,7 +17,7 @@ import {OciDigest} from "@/modules/oci/oci-digest";
 import {OciError} from "@/modules/oci/oci-error";
 import {OciManifest} from "@/modules/oci/oci-manifest";
 import {OciRepository} from "@/modules/oci/persistence/oci-repository";
-import type {OciTagPage} from "@/modules/oci/persistence/oci-repository";
+import type {OciTagPage, OciUploadRange} from "@/modules/oci/persistence/oci-repository";
 import type {OciBlobEntity} from "@/modules/oci/persistence/oci-blob-entity";
 import type {OciManifestEntity} from "@/modules/oci/persistence/oci-manifest-entity";
 import type {OciUploadEntity} from "@/modules/oci/persistence/oci-upload-entity";
@@ -40,6 +42,13 @@ type OciReferrerDescriptor = {
 };
 
 // =====================================================================================================================
+// pre-checked upload offset and optional Content-Range captured before streaming bytes to disk.
+type PreparedUploadAppend = {
+    startOffset: number;
+    range: OciUploadRange | null;
+};
+
+// =====================================================================================================================
 export class OciController {
 
     // =================================================================================================================
@@ -59,6 +68,37 @@ export class OciController {
     private static readonly TAGS_REGEXP: RegExp = /^\/v2\/(.+)\/tags\/list$/;
     private static readonly DEFAULT_TAG_COUNT: number = 100;
     private static readonly MAXIMUM_TAG_COUNT: number = 1000;
+    private static readonly EARLY_REJECTION_DRAIN_BYTES: number = 1024 * 1024;
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // close keep-alive and drain up to a small bounded tail when an upload fails before the client finishes streaming.
+    private static prepareConnectionForEarlyError(req: Request, res: Response): void {
+        if (!req.complete && !req.destroyed) {
+            res.set("Connection", "close");
+            req.on("error", () => undefined);
+            let drainedBytes: number = 0;
+            const onData = (chunk: Buffer | string): void => {
+                const byteLength: number = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+                drainedBytes += byteLength;
+                if (drainedBytes > OciController.EARLY_REJECTION_DRAIN_BYTES) {
+                    req.off("data", onData);
+                    req.pause();
+                    if (res.writableFinished) {
+                        req.destroy();
+                    }
+                    else {
+                        res.once("finish", () => {
+                            if (!req.destroyed) {
+                                req.destroy();
+                            }
+                        });
+                    }
+                }
+            };
+            req.on("data", onData);
+            req.resume();
+        }
+    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // read a single-range request, rejecting malformed, multiple and unsatisfiable ranges.
@@ -199,7 +239,6 @@ export class OciController {
     private readonly authController: AuthController;
     private readonly auditService: AuditService;
     private readonly downloadStats: DownloadStats;
-    private readonly blobBodyParser: RequestHandler;
     private readonly manifestBodyParser: RequestHandler;
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -215,10 +254,6 @@ export class OciController {
         this.authController = authController;
         this.auditService = auditService;
         this.downloadStats = downloadStats;
-        this.blobBodyParser = express.raw({
-            limit: "64mb",
-            type: () => true,
-        });
         this.manifestBodyParser = express.raw({
             limit: "4mb",
             type: () => true,
@@ -241,18 +276,15 @@ export class OciController {
         // transactional staging routes under /v2/transactions/:id/<repo>/...
         result.post(
             OciController.TXN_BLOB_UPLOADS_REGEXP,
-            this.blobBodyParser,
             this.endpoint(this.beginTransactionUpload),
         );
         result.get(OciController.TXN_BLOB_UPLOAD_REGEXP, this.endpoint(this.transactionUploadStatus));
         result.patch(
             OciController.TXN_BLOB_UPLOAD_REGEXP,
-            this.blobBodyParser,
             this.endpoint(this.appendTransactionUpload),
         );
         result.put(
             OciController.TXN_BLOB_UPLOAD_REGEXP,
-            this.blobBodyParser,
             this.endpoint(this.finishTransactionUpload),
         );
         result.delete(OciController.TXN_BLOB_UPLOAD_REGEXP, this.endpoint(this.cancelTransactionUpload));
@@ -333,6 +365,7 @@ export class OciController {
                 console.error("OCI request failed", error);
             }
         }
+        OciController.prepareConnectionForEarlyError(req, res);
         this.auditService.record(new ExpressRequestFacts(req, res), {
             action: "OCI_REQUEST_FAILED",
             resourceType: "oci",
@@ -421,6 +454,12 @@ export class OciController {
         }
         else {
             const digestText: string | null = OciController.queryText(req, "digest");
+            let expectedDigest: OciDigest | null = null;
+            let initialRange: OciUploadRange | null = null;
+            if (digestText !== null) {
+                expectedDigest = OciDigest.parse(digestText);
+                initialRange = this.ociRepository.parseUploadContentRange(0, req.get("Content-Range"));
+            }
             const upload: OciUploadEntity = await this.transaction(
                 res,
                 async (entityManager: EntityManager): Promise<OciUploadEntity> => {
@@ -439,69 +478,65 @@ export class OciController {
                 },
             );
             await this.ociRepository.createUploadFile(upload.id);
-            if (digestText === null) {
+            if (expectedDigest === null) {
                 OciController.setTransactionUploadHeaders(res, transactionId, upload);
                 res.status(202).set("Content-Length", "0").end();
             }
             else {
-                const bytes: Buffer = OciController.body(req);
-                await this.transaction(res, async (entityManager: EntityManager) => {
-                    await this.transactionService.authorizeParticipantWrite(
-                        entityManager,
-                        transactionId,
-                        req.auth!,
-                        namespacePath,
-                    );
-                    const current: OciUploadEntity = await this.ociRepository.transactionUpload(
-                        entityManager,
-                        upload.id,
-                        transactionId,
-                        repositoryName,
-                    );
-                    await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
-                });
+                await this.streamAndRecordUploadChunk(
+                    req,
+                    res,
+                    transactionId,
+                    upload.id,
+                    repositoryName,
+                    namespacePath,
+                    {
+                        startOffset: 0,
+                        range: initialRange,
+                    },
+                );
                 await this.completeTransactionUpload(
                     req,
                     res,
                     transactionId,
                     upload.id,
                     repositoryName,
-                    OciDigest.parse(digestText),
+                    expectedDigest,
                 );
             }
         }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // append one chunk to an open transactional blob upload and report the new resumption offset.
+    // append one chunk (or an entire streamed layer) to an open transactional blob upload outside database transactions.
     private async appendTransactionUpload(req: Request, res: Response): Promise<void> {
         const transactionId: string = OciController.transactionId(req);
         const repositoryName: string = OciController.transactionRepositoryName(req);
         const namespacePath: string = OciModule.mount.resolve(repositoryName);
         const id: string = OciController.transactionUploadId(req);
-        const bytes: Buffer = OciController.body(req);
-        const upload: OciUploadEntity = await this.transaction(res, async (entityManager: EntityManager) => {
-            await this.transactionService.authorizeParticipantWrite(
-                entityManager,
-                transactionId,
-                req.auth!,
-                namespacePath,
-            );
-            const current: OciUploadEntity = await this.ociRepository.transactionUpload(
-                entityManager,
-                id,
-                transactionId,
-                repositoryName,
-            );
-            await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
-            return current;
-        });
+        const prepared: PreparedUploadAppend = await this.prepareUploadAppend(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            namespacePath,
+        );
+        const upload: OciUploadEntity = await this.streamAndRecordUploadChunk(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            namespacePath,
+            prepared,
+        );
         OciController.setTransactionUploadHeaders(res, transactionId, upload);
         res.status(202).set("Content-Length", "0").end();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // append an optional final chunk, verify the digest, and stage the blob in the transaction.
+    // stream an optional final chunk to disk, verify the digest, and stage the blob in the transaction.
     private async finishTransactionUpload(req: Request, res: Response): Promise<void> {
         const transactionId: string = OciController.transactionId(req);
         const repositoryName: string = OciController.transactionRepositoryName(req);
@@ -511,9 +546,47 @@ export class OciController {
         if (digestText === null) {
             throw new OciError(400, "DIGEST_INVALID", "Completing a blob upload requires its digest query parameter.");
         }
-        const bytes: Buffer = OciController.body(req);
-        if (bytes.length > 0) {
-            await this.transaction(res, async (entityManager: EntityManager) => {
+        const expectedDigest: OciDigest = OciDigest.parse(digestText);
+        const prepared: PreparedUploadAppend = await this.prepareUploadAppend(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            namespacePath,
+        );
+        await this.streamAndRecordUploadChunk(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            namespacePath,
+            prepared,
+        );
+        await this.completeTransactionUpload(
+            req,
+            res,
+            transactionId,
+            id,
+            repositoryName,
+            expectedDigest,
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // authorize the upload session in a short read transaction and validate its optional Content-Range header up front.
+    private async prepareUploadAppend(
+        req: Request,
+        res: Response,
+        transactionId: string,
+        id: string,
+        repositoryName: string,
+        namespacePath: string,
+    ): Promise<PreparedUploadAppend> {
+        const result: PreparedUploadAppend = await this.transaction(
+            res,
+            async (entityManager: EntityManager): Promise<PreparedUploadAppend> => {
                 await this.transactionService.authorizeParticipantWrite(
                     entityManager,
                     transactionId,
@@ -526,17 +599,67 @@ export class OciController {
                     transactionId,
                     repositoryName,
                 );
-                await this.ociRepository.appendUpload(current, bytes, req.get("Content-Range"));
-            });
-        }
-        await this.completeTransactionUpload(
-            req,
-            res,
-            transactionId,
-            id,
-            repositoryName,
-            OciDigest.parse(digestText),
+                const range: OciUploadRange | null = this.ociRepository.parseUploadContentRange(
+                    current.size,
+                    req.get("Content-Range"),
+                );
+                return {
+                    startOffset: current.size,
+                    range,
+                };
+            },
         );
+        return result;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // stream request bytes directly to the temporary .part file outside any DB transaction, then record the new offset.
+    private async streamAndRecordUploadChunk(
+        req: Request,
+        res: Response,
+        transactionId: string,
+        id: string,
+        repositoryName: string,
+        namespacePath: string,
+        prepared: PreparedUploadAppend,
+    ): Promise<OciUploadEntity> {
+        const bytesWritten: number = await this.ociRepository.appendUploadStream(
+            id,
+            prepared.startOffset,
+            req,
+            prepared.range,
+            () => req.complete && !req.aborted,
+        );
+        let result: OciUploadEntity;
+        try {
+            result = await this.transaction(
+                res,
+                async (entityManager: EntityManager): Promise<OciUploadEntity> => {
+                    await this.transactionService.authorizeParticipantWrite(
+                        entityManager,
+                        transactionId,
+                        req.auth!,
+                        namespacePath,
+                    );
+                    const updated: OciUploadEntity = await this.ociRepository.recordStreamedAppend(
+                        entityManager,
+                        id,
+                        transactionId,
+                        repositoryName,
+                        prepared.startOffset,
+                        bytesWritten,
+                    );
+                    return updated;
+                },
+            );
+        }
+        catch (error: unknown) {
+            if (bytesWritten > 0) {
+                await this.ociRepository.rollbackUploadFileOffset(id, prepared.startOffset);
+            }
+            throw error;
+        }
+        return result;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -691,13 +814,11 @@ export class OciController {
         if (range !== null) {
             res.set("Content-Range", `bytes ${range.start}-${range.end}/${blob.size}`);
         }
-        if (req.method === "HEAD") {
+        if (req.method === "HEAD" || contentLength === 0) {
             res.status(status).end();
         }
         else {
-            const bytes: Buffer = await this.ociRepository.readBlob(digest);
-            const content: Buffer = range === null ? bytes : bytes.subarray(range.start, range.end + 1);
-            res.status(status).send(content);
+            await this.streamBlobBody(res, digest, range, status);
         }
     }
 
@@ -836,12 +957,42 @@ export class OciController {
         if (req.method === "HEAD") {
             res.status(status).end();
         }
-        else {
-            const bytes: Buffer = await this.ociRepository.readBlob(digest);
-            const content: Buffer = range === null ? bytes : bytes.subarray(range.start, range.end + 1);
-            res.status(status).send(content);
+        else if (contentLength === 0) {
+            res.status(status).end();
             this.recordDownload(req, res, repositoryName, digest.value, blob.digest, "OCI_BLOB_DOWNLOADED");
         }
+        else {
+            const didFinish: boolean = await this.streamBlobBody(res, digest, range, status);
+            if (didFinish) {
+                this.recordDownload(req, res, repositoryName, digest.value, blob.digest, "OCI_BLOB_DOWNLOADED");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // pipe a stored OCI blob (or byte range) straight from disk to the HTTP response without buffering it in memory.
+    private async streamBlobBody(
+        res: Response,
+        digest: OciDigest,
+        range: OciByteRange | null,
+        status: number,
+    ): Promise<boolean> {
+        const stream: nodeFs.ReadStream = await this.ociRepository.openBlobStream(digest, range);
+        res.status(status);
+        let didComplete: boolean = false;
+        try {
+            await streamPromises.pipeline(stream, res);
+            didComplete = true;
+        }
+        catch (error: unknown) {
+            const code: unknown = typeof error === "object" && error !== null
+                ? (error as {code?: unknown}).code
+                : undefined;
+            if (code !== "ERR_STREAM_PREMATURE_CLOSE") {
+                throw error;
+            }
+        }
+        return didComplete;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
